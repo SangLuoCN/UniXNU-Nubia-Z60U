@@ -1,0 +1,282 @@
+[
+  {
+    "number": 1,
+    "source": "osfmk/arm/arm_init.c",
+    "position": "after",
+    "anchor": "arm_vm_init(xmaxmem, args);",
+    "ram_only": true
+  },
+  {
+    "number": 2,
+    "source": "osfmk/arm/arm_init.c",
+    "position": "before",
+    "anchor": "PE_create_console();",
+    "ram_only": true
+  },
+  {
+    "number": 3,
+    "source": "pexpert/arm/pe_init.c",
+    "position": "before",
+    "anchor": "check_for_panic_log();",
+    "ram_only": true
+  },
+  {
+    "number": 4,
+    "source": "pexpert/arm/pe_init.c",
+    "position": "after",
+    "anchor": "check_for_panic_log();",
+    "ram_only": true
+  },
+  {
+    "number": 5,
+    "source": "osfmk/arm/arm_init.c",
+    "position": "after",
+    "anchor": "PE_create_console();",
+    "ram_only": false
+  },
+  {
+    "number": 6,
+    "source": "osfmk/arm/arm_init.c",
+    "position": "after",
+    "anchor": "PE_init_printf(FALSE);",
+    "ram_only": false
+  },
+  {
+    "number": 7,
+    "source": "osfmk/arm/arm_init.c",
+    "position": "after",
+    "anchor": "PE_init_platform(TRUE, &BootCpuData);",
+    "ram_only": false
+  },
+  {
+    "number": 8,
+    "source": "osfmk/arm/arm_init.c",
+    "position": "before",
+    "anchor": "machine_startup(args);",
+    "ram_only": false
+  },
+  {
+    "number": 9,
+    "source": "osfmk/kern/startup.c",
+    "position": "after",
+    "anchor": "console_init();",
+    "ram_only": false
+  },
+  {
+    "number": 10,
+    "source": "osfmk/kern/startup.c",
+    "position": "after",
+    "anchor": "kernel_startup_initialize_upto(STARTUP_SUB_MACH_IPC);",
+    "ram_only": false
+  },
+  {
+    "number": 11,
+    "source": "osfmk/kern/startup.c",
+    "position": "after",
+    "anchor": "machine_init();",
+    "ram_only": false
+  },
+  {
+    "number": 12,
+    "source": "osfmk/kern/startup.c",
+    "position": "before",
+    "anchor": "result = kernel_thread_create((thread_continue_t)kernel_bootstrap_thread, NULL, MAXPRI_KERNEL, &thread);",
+    "ram_only": false
+  },
+  {
+    "number": 13,
+    "source": "osfmk/kern/startup.c",
+    "position": "before",
+    "anchor": "idle_thread_create(processor, idle_thread);",
+    "ram_only": true
+  },
+  {
+    "number": 14,
+    "source": "osfmk/kern/startup.c",
+    "position": "after",
+    "anchor": "idle_thread_create(processor, idle_thread);",
+    "ram_only": true
+  },
+  {
+    "number": 15,
+    "source": "osfmk/kern/startup.c",
+    "position": "after",
+    "anchor": "sched_startup();",
+    "ram_only": false
+  },
+  {
+    "number": 16,
+    "source": "osfmk/kern/startup.c",
+    "position": "after",
+    "anchor": "thread_daemon_init();",
+    "ram_only": false
+  },
+  {
+    "number": 17,
+    "source": "osfmk/kern/startup.c",
+    "position": "after",
+    "anchor": "kernel_startup_initialize_upto(STARTUP_SUB_THREAD_CALL);",
+    "ram_only": false
+  },
+  {
+    "number": 18,
+    "source": "osfmk/kern/startup.c",
+    "position": "after",
+    "anchor": "mapping_adjust();",
+    "ram_only": false
+  },
+  {
+    "number": 19,
+    "source": "osfmk/kern/startup.c",
+    "position": "after",
+    "anchor": "phys_carveout_init();",
+    "ram_only": false
+  },
+  {
+    "number": 20,
+    "source": "osfmk/kern/startup.c",
+    "position": "after",
+    "anchor": "kernel_startup_initialize_upto(STARTUP_SUB_SYSCTL);",
+    "ram_only": false
+  },
+  {
+    "number": 21,
+    "source": "osfmk/kern/startup.c",
+    "position": "before",
+    "anchor": "PE_init_iokit();",
+    "ram_only": false
+  },
+  {
+    "number": 22,
+    "source": "pexpert/arm/pe_init.c",
+    "position": "before",
+    "anchor": "InitIOKit(PE_state.deviceTreeHead);",
+    "ram_only": false
+  },
+  {
+    "number": 23,
+    "source": "pexpert/arm/pe_init.c",
+    "position": "after",
+    "anchor": "InitIOKit(PE_state.deviceTreeHead);",
+    "ram_only": false
+  },
+  {
+    "number": 24,
+    "source": "pexpert/arm/pe_init.c",
+    "position": "after",
+    "anchor": "ConfigureIOKit();",
+    "ram_only": false
+  },
+  {
+    "number": 25,
+    "source": "osfmk/kern/startup.c",
+    "position": "after",
+    "anchor": "PE_init_iokit();",
+    "ram_only": false
+  },
+  {
+    "number": 26,
+    "source": "osfmk/kern/startup.c",
+    "position": "after",
+    "anchor": "kernel_startup_initialize_upto(STARTUP_SUB_EARLY_BOOT);",
+    "ram_only": false
+  },
+  {
+    "number": 27,
+    "source": "osfmk/kern/startup.c",
+    "position": "before",
+    "anchor": "initialize_screen(NULL, kPEAcquireScreen);",
+    "ram_only": false
+  },
+  {
+    "number": 28,
+    "source": "osfmk/kern/startup.c",
+    "position": "after",
+    "anchor": "initialize_screen(NULL, kPEAcquireScreen);",
+    "ram_only": false
+  },
+  {
+    "number": 29,
+    "source": "osfmk/kern/startup.c",
+    "position": "after",
+    "anchor": "load_static_trust_cache();",
+    "ram_only": false
+  },
+  {
+    "number": 30,
+    "source": "osfmk/kern/startup.c",
+    "position": "after",
+    "anchor": "kernel_startup_initialize_upto(STARTUP_SUB_LOCKDOWN);",
+    "ram_only": false
+  },
+  {
+    "number": 31,
+    "source": "osfmk/kern/startup.c",
+    "position": "before",
+    "anchor": "machine_lockdown();",
+    "ram_only": false
+  },
+  {
+    "number": 32,
+    "source": "osfmk/kern/startup.c",
+    "position": "after",
+    "anchor": "machine_lockdown();",
+    "ram_only": false
+  },
+  {
+    "number": 33,
+    "source": "pexpert/arm/pe_init.c",
+    "position": "before",
+    "anchor": "zalloc_iokit_lockdown();",
+    "ram_only": false
+  },
+  {
+    "number": 34,
+    "source": "pexpert/arm/pe_init.c",
+    "position": "after",
+    "anchor": "zalloc_iokit_lockdown();",
+    "ram_only": false
+  },
+  {
+    "number": 35,
+    "source": "pexpert/arm/pe_init.c",
+    "position": "after",
+    "anchor": "StartIOKitMatching();",
+    "ram_only": false
+  },
+  {
+    "number": 36,
+    "source": "osfmk/kern/startup.c",
+    "position": "before",
+    "anchor": "bsd_init();",
+    "ram_only": false
+  },
+  {
+    "number": 37,
+    "source": "bsd/kern/bsd_init.c",
+    "position": "before",
+    "anchor": "setconf();",
+    "ram_only": false
+  },
+  {
+    "number": 38,
+    "source": "bsd/kern/bsd_init.c",
+    "position": "after",
+    "anchor": "setconf();",
+    "ram_only": false
+  },
+  {
+    "number": 39,
+    "source": "bsd/kern/bsd_init.c",
+    "position": "inside",
+    "anchor": "if (0 == (err = vfs_mountroot())) {",
+    "ram_only": false
+  },
+  {
+    "number": 40,
+    "source": "bsd/kern/bsd_init.c",
+    "position": "before",
+    "anchor": "load_init_program(p);",
+    "ram_only": false
+  }
+]

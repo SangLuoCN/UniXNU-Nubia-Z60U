@@ -1,0 +1,3 @@
+[soc]
+name = "SM8650"
+description = "NX721J SoC identity only. No K80 GPIO, MMIO, panel, RAM or storage maps."

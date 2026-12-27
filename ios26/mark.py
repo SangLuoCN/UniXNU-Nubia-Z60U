@@ -1,4 +1,4 @@
-"""Inject source milestones in a disposable, pinned 23G90 CI tree."""
+"""Inject source milestones in a disposable, pinned 23G90 build tree."""
 from pathlib import Path
 import re
 def require(ok,msg):
@@ -158,6 +158,24 @@ mark(bsd,'setconf();')
 mark(bsd,'if (0 == (err = vfs_mountroot())) {','inside')
 mark(bsd,'load_init_program(p);','before')
 require(len(points)==40,'stage count')
+import json, shutil
+local=Path(__file__).resolve().parent
+require(json.loads((local/'stages.json').read_text())==points,'unexpected checkpoint order')
+anchor='#include <machine/machine_routines.h>'
+require(src[pe].count(anchor)==1,'machine header')
+src[pe]=src[pe].replace(anchor,anchor+"""
+#if defined(NX721J_BOOT_TRACE) && NX721J_BOOT_TRACE
+#include <arm/memory_types.h>
+#include "nx721j_ufs.h"
+#endif""")
+anchor='\tNX721J_MARK(22);'
+require(src[pe].count(anchor)==1,'IOKit anchor')
+src[pe]=src[pe].replace(anchor,anchor+"""
+#if defined(NX721J_BOOT_TRACE) && NX721J_BOOT_TRACE
+	nx721j_ufs_handoff();
+#endif""")
+for name in ('survey.h','nx721j_ufs.h'):
+    shutil.copyfile(local/name,(source/pe).parent/name)
 for name in paths:
     (source/name).write_text(src[name])
 print('Applied 40 NX721J source checkpoints to the build tree')

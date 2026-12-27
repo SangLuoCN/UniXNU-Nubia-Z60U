@@ -1,0 +1,4 @@
+[[source]]
+name = "nx721j-sm8650"
+kind = "soc"
+local = "soc/sm8650"

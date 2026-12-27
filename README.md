@@ -1,5 +1,7 @@
 # 努比亚 Z60 Ultra（NX721J）
 
+**iOS 26.6.2（23G90）本地构建**请先阅读 [Mac 构建说明](ios26/README.md)。本分支的入口为 `python3 ios26/build.py`，可分别验证第九轮探针、编译内核对象及准备卷。当前尚缺完整的 NX721J 板级链接和原生 UFS 块读取验证。下文的旧版引导菜单与工作流属于早期基线。
+
 Windows 从空目录构建菜单镜像，请先看[固件仓库的 Windows 指南](https://github.com/SangLuoCN/UEFI-Nubia-Z60U/blob/main/docs/NX721J-Windows.md)。将本仓库与 `UEFI-Nubia-Z60U` 同级检出，运行固件仓库的 `scripts\build-nx721j-windows.cmd`。它会按固定版本准备 UniXNU、DarwinBoot 和基础固件依赖，生成 64 和 192 MiB 两种菜单测试盘并打包。
 
 本仓库的 `unixnu.lock` 已锁定与固件仓库一致的基础源码 `cfb93724a06ff86ff5ba971413368a7809ee42a5`。单独生成 FAT32 时，在 Python 3.12 或 3.13 虚拟环境中执行：

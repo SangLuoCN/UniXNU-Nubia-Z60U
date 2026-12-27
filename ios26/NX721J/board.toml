@@ -1,0 +1,35 @@
+# NX721J. Configuration preflight only.
+# The profile is deliberately independent of the older prelinked probe.
+schema_version = 2
+[board]
+name = "nx721j"
+soc = "SM8650"
+soc_source = "nx721j-sm8650"
+os_profile = "ios-26.6.2-23G90"
+description = "Nubia Z60 Ultra NX721J, iOS 26 ABI preflight"
+kit = "nx721j"
+
+[ipsw]
+url = "https://updates.cdn-apple.com/2026SummerFCS/f768ecdf-e037-44e6-bfa6-949b6d127c4f/iPhone18,1_26.6.2_23G90_Restore.ipsw"
+product = "iPhone18,1"
+version = "26.6.2"
+build = "23G90"
+device_class = "v53ap"
+chip_id = 0x8150
+board_id = 12
+fetch = ["KernelCache", "DeviceTree", "StaticTrustCache"]
+
+[components]
+include = []
+
+[kernel]
+defconfig = "nx721j_ios26_defconfig"
+config_fragments = []
+patch_series = []
+archives = []
+
+[package]
+unixnu = "../UniXNU"
+
+[package.defconfig]
+"ios-26.6.2-23G90" = "nx721j_ios26_defconfig"

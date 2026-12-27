@@ -11,7 +11,7 @@ NX721J kernel inputs supplied by the caller:
 
 Optional trust-cache and Data seed files are copied only when explicitly
 provided.  No sheng, sweet, Xiaomi, SM8550, or Ace5 defaults are inferred.
-The script uses mtools and never mounts or writes a device partition.
+Uses mtools or pyfatfs on host files only. Never mounts a partition.
 """
 
 from __future__ import annotations
@@ -157,7 +157,57 @@ def run_tool(command: list[str], env: dict[str, str]) -> None:
         fail(f"{' '.join(command)} failed: {detail or 'no diagnostic'}")
 
 
+def use_python_fat() -> bool:
+    backend = os.environ.get("NX721J_FAT_BACKEND", "python" if os.name == "nt" else "mtools")
+    if backend not in ("python", "mtools"):
+        fail("NX721J_FAT_BACKEND must be python or mtools")
+    return backend == "python"
+
+
+def write_python_fat(stage: Path, image: Path, label: str, size_mib: int) -> None:
+    from pyfatfs.PyFat import PyFat
+    from pyfatfs.PyFatFS import PyFatFS
+
+    image.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=image.parent) as temp:
+        candidate = Path(temp) / "fat.img"
+        candidate.touch()
+        fat = PyFat()
+        fat.mkfs(str(candidate), PyFat.FAT_TYPE_FAT32, size=size_mib << 20,
+                 sector_size=512, label=label, volume_id=0x4E583732)
+        fat.close()
+        with PyFatFS(str(candidate), utc=True) as volume:
+            for source in sorted(stage.rglob("*")):
+                path = source.relative_to(stage).as_posix()
+                if source.is_dir():
+                    volume.makedirs(path, recreate=True)
+                else:
+                    with source.open("rb") as src, volume.openbin(path, "w") as dst:
+                        shutil.copyfileobj(src, dst, 1024 * 1024)
+        # pyfatfs defaults both CHS geometry fields to zero. Use the same
+        # values as mformat so other readers can open the resulting volume.
+        with candidate.open("r+b") as stream:
+            primary = stream.read(512)
+            backup = struct.unpack_from("<H", primary, 50)[0]
+            if not 0 < backup < struct.unpack_from("<H", primary, 14)[0]:
+                fail("invalid FAT32 backup sector")
+            for sector in (0, backup):
+                stream.seek(sector * 512 + 24)
+                stream.write(struct.pack("<HH", 63, 16))
+        with PyFatFS(str(candidate), read_only=True) as volume:
+            for source in stage.rglob("*"):
+                if source.is_file():
+                    with volume.openbin(source.relative_to(stage).as_posix(), "r") as stream:
+                        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                    if digest != sha256(source):
+                        fail(f"FAT readback mismatch: {source.name}")
+        os.replace(candidate, image)
+
+
 def write_fat_volume(stage: Path, image: Path, label: str, size_mib: int) -> None:
+    if use_python_fat():
+        write_python_fat(stage, image, label, size_mib)
+        return
     mformat = shutil.which("mformat")
     mcopy = shutil.which("mcopy")
     if not mformat or not mcopy:
@@ -225,7 +275,7 @@ def build_menu_probe(output: Path, size_mib: int) -> int:
             os.utime(item, (EPOCH, EPOCH))
         temp_image = Path(d) / "nx721j-menu.img"
         write_fat_volume(stage, temp_image, "NX721J", size_mib)
-        if subprocess.check_output(["mtype", "-i", str(temp_image), "::/EFI/UniXNU/unixnu.toml"]) != config.read_bytes():
+        if not use_python_fat() and subprocess.check_output(["mtype", "-i", str(temp_image), "::/EFI/UniXNU/unixnu.toml"]) != config.read_bytes():
             fail("menu FAT readback failed")
         os.replace(temp_image, output)
     print(f"NX721J menu-only FAT: {output} ({size_mib} MiB), sha256={sha256(output)}")

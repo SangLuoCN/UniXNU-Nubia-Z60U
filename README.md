@@ -1,3 +1,20 @@
+# 努比亚 Z60 Ultra（NX721J）
+
+Windows 从空目录构建菜单镜像，请先看[固件仓库的 Windows 指南](https://github.com/SangLuoCN/UEFI-Nubia-Z60U/blob/main/docs/NX721J-Windows.md)。将本仓库与 `UEFI-Nubia-Z60U` 同级检出，运行固件仓库的 `scripts\build-nx721j-windows.cmd`。它会按固定版本准备 UniXNU、DarwinBoot 和基础固件依赖，生成 64 和 192 MiB 两种菜单测试盘并打包。
+
+本仓库的 `unixnu.lock` 已锁定与固件仓库一致的基础源码 `cfb93724a06ff86ff5ba971413368a7809ee42a5`。单独生成 FAT32 时，在 Python 3.12 或 3.13 虚拟环境中执行：
+
+```powershell
+python -m pip install -r requirements-fat.txt
+python scripts/build-nx721j-payload.py --menu-only --size-mib 64 --output out/menu.img
+```
+
+Windows 默认使用 Python FAT32 后端，其他平台仍默认使用 mtools。设环境变量 `NX721J_FAT_BACKEND=python` 可以显式选择 Python。生成的裸 FAT 不能直接作为 Android 引导镜像。实际内核仍通过 macOS 和 Xcode 构建，参见 [NX721J 内核工作流](.github/workflows/macos-kernel.yml) 和 [被动探针打包工作流](.github/workflows/macos-nx721j-payload.yml)。设备事实和验证范围见[设备基线](docs/努比亚Z60U设备移植基线.md)。
+
+---
+
+下文是原始 sheng 模板的说明，只作来源参考，不能作为 NX721J 的实机进度或安装步骤。
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">

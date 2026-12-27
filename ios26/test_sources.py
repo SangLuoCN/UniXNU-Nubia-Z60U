@@ -28,8 +28,21 @@ def test(ref, up, dest):
                 < pe.index('InitIOKit(PE_state.deviceTreeHead);')):
             raise ValueError('unexpected survey hook')
         print('PASS layered XNU sources and UFS hook')
-        if platform.system() == 'Darwin' and platform.machine() == 'arm64':
+        # Compile the actual memory header selected by mark.py. The isolated
+        # host adapter supplies a mock VM_WIMG_IO and cannot catch missing bits.
+        include = pe.split('#include "nx721j_ufs.h"', 1)[0].rstrip().splitlines()[-1]
+        if include != '#include <vm/memory_types.h>':
+            raise ValueError('expected the XNU machine-independent VM memory header')
+        clang = ['xcrun', '--sdk', 'macosx', 'clang'] if platform.system() == 'Darwin' else ['clang']
+        if platform.system() == 'Darwin' or shutil.which('clang'):
+            subprocess.run([*clang, '-target', 'arm64e-apple-ios26', '-DKERNEL_PRIVATE=1',
+                            '-ffreestanding', '-fsyntax-only', '-x', 'c',
+                            '-I', str(up['xnu']/'osfmk'), '-I', str(up['xnu']/'pexpert'), '-'],
+                           input=include+'\n_Static_assert(VM_WIMG_IO == 7, "VM_WIMG_IO");\n',
+                           text=True, check=True)
+            print('PASS arm64e VM_WIMG_IO from XNU memory headers')
+        if platform.system() == 'Darwin':
             subprocess.run(['xcrun', '--sdk', 'macosx', 'clang', '-std=c11', '-O2', '-Wall',
                             '-Werror', str(here/'test_adapter.c'), '-o', str(d/'test')], check=True)
             subprocess.run([str(d/'test')], check=True)
-            print('PASS mock UFS handoff adapter on Apple Silicon')
+            print('PASS mock UFS handoff adapter on', platform.machine())

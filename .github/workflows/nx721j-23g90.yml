@@ -1,11 +1,7 @@
 name: NX721J 23G90 kernel
 on:
-  push:
-    branches: ['nx721j/23g90-diagnostics']
-    paths:
-      - '.github/workflows/nx721j-23g90.yml'
-      - 'ios26/**'
-      - '!ios26/**/*.md'
+  # Local Mac handoff. Source pushes must not start macOS jobs.
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:

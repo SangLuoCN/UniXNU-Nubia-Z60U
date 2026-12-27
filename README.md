@@ -2,9 +2,17 @@
 
 ## iOS 26.6.2（23G90）移植进度
 
-**2026-12-27 · NX721J 尚未进入 iOS。** 旧内核实机最远到达 `kernel_bootstrap_thread`。第九轮单独验证了 CPU 的 16 KiB 页支持和 UFS 控制器响应。**23G90 仍在源码适配阶段，尚无完整板级链接或实机启动记录。**
+**2026-12-27 · 已停止 GitHub 构建，移交 Mac 本地分析。NX721J（16 GB + 512 GB）尚未进入 iOS。** 前八轮使用旧版引导链，最远到达 `kernel_bootstrap_thread`。第九轮为独立只读探针。23G90 没有实机引导记录。
 
-Mac 端请从 `nx721j/23g90-diagnostics` 分支的 [ios26/README.md](ios26/README.md) 开始。以下进度对应代码提交 [c1358bf](https://github.com/SangLuoCN/UniXNU-Nubia-Z60U/commit/c1358bfd504c499128e291f41f4c6cce3e7c5c74)。当前首要任务是取得一次 Mac 本地构建的完整日志，确定首个编译错误或未解析符号。无需先复制 IPSW、连接手机或运行 GitHub Actions。
+**请先看 [Mac 接手说明与错误定位](ios26/README.md)。** 使用 `nx721j/23g90-diagnostics` 分支，保留 Mac 原工作区的未提交改动、命令、链接日志和原始内核。先对比已经链接成功的 Mac 工程和本分支的差异，无需从头编译或下载恢复包。此分支的 23G90 工作流已关闭 push 自动触发。
+
+| 证据 | 当前判断 | 下一步 |
+| --- | --- | --- |
+| Mac 给出的 `kernel.macho`（SHA-256 前缀 `a048de48`） | arm64e、Darwin 25.6.0、`DEVELOPMENT_ARM64_NX721J`、未定义符号 0。K80 DarwinBoot26 解析通过，预检返回 `5 / DPA_CONFIG`，缺少 `__DATA,__pac_config` | 确认原构建的提交与补丁，核对 `houji_pac_config.c` 是否参与编译和最终链接，保留现有验证逻辑 |
+| [K80 参考任务 52111269451](https://github.com/SangLuoCN/UniXNU-Nubia-Z60U/actions/runs/52111269451) · `7666572` | 缺 K80 GPU、音频生成头文件。UFS 探针引用的三个内存属性宏未定义 | 已在交接代码中改用 XNU 的 `vm/memory_types.h`，通过独立头文件检查，未重编完整内核 |
+| [NX721J 独立任务 52112079747](https://github.com/SangLuoCN/UniXNU-Nubia-Z60U/actions/runs/52112079747) · `78462f0` | `exporthdrs` 在生成 `bsd/sys/_symbol_aliasing.h` 时失败，尚未进入内核链接。两次任务均已构建 PID 1 | 对照 K80 的 `make_symbol_aliasing.sh` 补丁和 `XNU_AVAILABILITY_PL`。完整报错上下文待 Mac 核实 |
+
+两次 Intel 任务均以失败结束，未生成通过校验的内核。停止时没有待取消的任务。**下一项验收是可复现的 NX721J 本地链接和 DarwinBoot26 只读预检通过。** 板级驱动、引导载荷和系统卷仍有独立的验收步骤。
 
 ### 一、九轮实机测试记录
 
@@ -29,38 +37,21 @@ Mac 端请从 `nx721j/23g90-diagnostics` 分支的 [ios26/README.md](ios26/READM
 | 模块 | 已完成的具体工作 | 还缺什么 |
 | --- | --- | --- |
 | 版本与源码 | [依赖解析](ios26/sources.py)锁定 K80 [5dcfaf8](https://github.com/kerrinz/UniXNU-zorn/tree/5dcfaf8675d7f7a7b390c3e0f3d5b91f9bf3a8ee)、Apple `xnu-12377.121.6`（`ac9718fb`）、dada、HFS、IOStorageFamily 等。供体为 `iPhone18,1 / v53ap`，ABI 为 arm64e，CPU 页为 16 KiB | [板级配置](ios26/NX721J/board.toml)用于配置预检。[defconfig](ios26/NX721J/configs/nx721j_ios26_defconfig) 中原生 UFS、Adreno 和移动显示仍关闭，不能据此宣称硬件驱动已可用 |
-| 内核打点 | [生成器](ios26/mark.py)修改 5 个 XNU 源文件，加入 40 个标记、16 KiB 对齐的 RAM 日志区和 256 KiB 正文，按当前内核结构计算头部大小。已在固定源版本上验证补丁叠加和调用顺序 | Windows 侧仅对独立代码片段做过 arm64e 编译、模拟映射和清屏重绘校验。没有编译整个 23G90 XNU，也没有实测 panic 日志导出 |
+| 内核打点 | [生成器](ios26/mark.py)修改 5 个 XNU 源文件，加入 40 个标记、16 KiB 对齐的 RAM 日志区和 256 KiB 正文，按当前内核结构计算头部大小。已在固定源版本上验证补丁叠加和调用顺序 | Windows 侧仅对独立代码片段做过 arm64e 编译、模拟映射和清屏重绘校验。Mac 样本中已找到打点和 RAM 日志符号，未实测 panic 日志导出 |
 | 引导器与 ADT | 在主机单独编译过 DarwinBoot26 的 C 与汇编对象。模拟 UEFI 环境中，解析器接受 CPU0 测试树，拒绝旧树、截断、重复属性等 8 类输入 | 尚未链接并集成 NX721J 版 DarwinBoot26。测试树的 TrustCache 只有预留槽，256 MiB 为诊断申请值，无法据此判断完整系统所需空间 |
 | 只读 UFS | [第九轮探针](ios26/probe.py)从干净提交重建后，Mach-O 与实测载荷逐字节一致。已覆盖 14 个模拟场景。[内核侧入口](ios26/nx721j_ufs.h)与探针共用 [survey.h](ios26/survey.h)，已用[模拟寄存器](ios26/test_adapter.c)测试机型、映射、忙碌及设备缺失等情况 | 内核侧代码尚未实机运行。未验证控制器接管、SMMU、DMA、LUN 容量、GPT、块读取或根设备发布 |
 | 恢复包 | Windows 已持久保存 `iPhone18,1_26.6.2_23G90_Restore.ipsw`，核对整包 SHA-256、BuildManifest 及[六个组件](ios26/ipsw.json)，并在本地提取 | OS 和 SystemOS 仍为 AEA 容器。Mac 制作根卷需要配套、可挂载的 DMG。Git 未包含恢复包、系统卷或实机日志 |
-| Data 与系统卷 | 已在主机重建 [4 GiB HFSX Data 种子](ios26/data_seed.py)，核对 8 个片段、零填充及主备卷头。33 块 SHNGDATA 初始化数据已与 K80 原始编码器核对，并验证损坏的头部会被拒绝 | Data 只在主机上验证。未生成可用的 32 GiB 系统根卷，未验证 PID 1、`launchd`、SpringBoard、图形合成或触控 |
+| Data 与系统卷 | 已在主机重建 [4 GiB HFSX Data 种子](ios26/data_seed.py)，核对 8 个片段、零填充及主备卷头。33 块 SHNGDATA 初始化数据已与 K80 原始编码器核对，并验证损坏的头部会被拒绝 | Data 只在主机上验证。未生成可用的 32 GiB 系统根卷，PID 1 仅验证了构建，未验证其执行、`launchd`、SpringBoard、图形合成或触控 |
 
-**仓库与本地资料的区别。** 上述 Windows 测试包括本地历史镜像、独立仿真和原始照片。此分支提供 23G90 适配源码、Mac 构建入口和第九轮探针源码。Mac 上的 `test` 只复核源码叠加与打点顺序，在 Apple Silicon 上还运行模拟 UFS 测试。它不复现全部 Windows 实验。`probe` 产物为独立 `probe.macho`，缺少固件、FAT 和 Android 镜像头，不能直接用于 Fastboot。
+**仓库与本地资料的区别。** 上述 Windows 测试包括本地历史镜像、独立仿真和原始照片。此分支提供 23G90 适配源码、Mac 构建入口和第九轮探针源码。Mac 上的 `test` 复核参考源码叠加、打点顺序、内存属性宏和模拟 UFS 行为。它不复现全部 Windows 实验。`probe` 产物为独立 `probe.macho`，缺少固件、FAT 和 Android 镜像头，不能直接用于 Fastboot。
 
 ### 三、Mac 端 Codex 接手顺序
 
-#### 1. 先确定编译和链接状态
+#### 1. 对比已有 Mac 内核与本分支
 
-此前的云构建已失败结束，未获得可用于诊断的编译结果。现在使用 Mac 本地构建。按 [Mac 环境准备](ios26/README.md)安装完整 Xcode、iPhoneOS 26+ SDK、Python 3.11+ 和 GNU bison 3。在仓库根目录运行以下命令，示例使用 Homebrew Python 3.12。
-
-```sh
-git rev-parse --short HEAD
-PY="$(brew --prefix python@3.12)/bin/python3.12"
-"$PY" ios26/build.py doctor &&
-"$PY" ios26/build.py test &&
-"$PY" -u ios26/build.py kernel --jobs 4
-```
-
-每次编译创建独立的 `out/nx721j-23g90/build-*/`。以本次终端打印的目录为准。第一次排查建议按以下顺序进行。
-
-| 检查位置 | 需要判定的内容 |
-| --- | --- |
-| `doctor`、`test`、[test_sources.py](ios26/test_sources.py) | 确认 Xcode、SDK、bison 版本以及锁定源码能按顺序叠加。遇到补丁锚点错误先核对版本 |
-| `logs/exporthdrs.log`、`logs/firehose.log`、`logs/*-kext.log` | 确认导出头文件、内核支持库和 pthread 相关对象是否生成。早期失败可能没有 JSON 报告 |
-| `logs/storage/iig.log`、`logs/storage/*.log` | 区分 IIG 生成、IOStorageFamily 和 NativeRamBlock 编译错误。存储阶段报错后脚本仍会尝试 XNU 编译 |
-| `logs/xnu.log`、`kernel-report.json` | 查看首个错误、缺失符号和 `make_exit`。核对 BSD、osfmk、IOKit、security、pexpert、libkern 六组对象数，并确认 `video_console.o` 中有 `_nx721j_boot_mark`、`pe_init.o` 中有 `_nx721j_ufs_handoff` |
-
-**当前构建脚本的边界。** [compile_kernel](ios26/build.py#L55) 沿用 `DEVELOPMENT_ARM64_ZORN`，执行支持库、存储对象和 XNU `make all`。目前没有接入 K80 的 [stage_board](https://github.com/kerrinz/UniXNU-zorn/blob/5dcfaf8675d7f7a7b390c3e0f3d5b91f9bf3a8ee/scripts/build-zorn-ios26-kernel.py#L934) 与 [stage_link](https://github.com/kerrinz/UniXNU-zorn/blob/5dcfaf8675d7f7a7b390c3e0f3d5b91f9bf3a8ee/scripts/build-zorn-ios26-kernel.py#L1554)。即使 make 成功，报告中的 `bootable` 仍为 `false`。需要按实际链接日志逐项核对板级对象、外部符号、固件依赖和平台初始化，替换 K80 专属实现，再核验最终 Mach-O 的架构、入口及各段范围。
+1. 先记录原 Mac 工程的提交、未提交文件、工具链、补丁顺序、链接命令和产物摘要。Windows 收到的内核能证明该文件已链接，无法仅凭版本字符串反推所有构建输入。保留原目录，在另一个工作树里检查这个分支。
+2. [Mac 接手说明](ios26/README.md)给出无需重编的检查命令、三次 Actions 记录和日志关键行。独立目标使用 [diagnostic.py](ios26/diagnostic.py) 和 [NX721J.h](ios26/NX721J.h)。先解决头文件导出，再核对六组对象、Mach-O、关键符号和 K80 原始加载器的返回码。每次只分析本轮的输出目录。
+3. [build.py](ios26/build.py) 的 `kernel` 和 `all` 仍使用 `DEVELOPMENT_ARM64_ZORN` 参考骨架，涉及 K80 外设依赖。它们未接入完整的 [stage_board](https://github.com/kerrinz/UniXNU-zorn/blob/5dcfaf8675d7f7a7b390c3e0f3d5b91f9bf3a8ee/scripts/build-zorn-ios26-kernel.py#L934) 与 [stage_link](https://github.com/kerrinz/UniXNU-zorn/blob/5dcfaf8675d7f7a7b390c3e0f3d5b91f9bf3a8ee/scripts/build-zorn-ios26-kernel.py#L1554)。独立诊断目标也未包含完整的存储、显示和板级支持。两个目标的 `bootable` 均为 `false`。
 
 #### 2. 让 23G90 在 NX721J 上给出第一组可信标记
 

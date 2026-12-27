@@ -170,7 +170,7 @@ anchor='#include <machine/machine_routines.h>'
 require(src[pe].count(anchor)==1,'machine header')
 src[pe]=src[pe].replace(anchor,anchor+"""
 #if defined(NX721J_BOOT_TRACE) && NX721J_BOOT_TRACE
-#include <arm/memory_types.h>
+#include <vm/memory_types.h>
 #include "nx721j_ufs.h"
 #endif""")
 anchor='\tNX721J_MARK(22);'

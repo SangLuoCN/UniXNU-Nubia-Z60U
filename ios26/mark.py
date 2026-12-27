@@ -11,7 +11,12 @@ start='osfmk/kern/startup.c'
 bsd='bsd/kern/bsd_init.c'
 video='osfmk/console/video_console.c'
 paths=(init,pe,start,bsd,video)
-require('zorn26_boot_stage328(0xa7)' in (source/pe).read_text(), 'missing iOS 26 reference layer')
+if globals().get('nx_diagnostic'):
+    require((source/'pexpert/pexpert/arm64/NX721J.h').is_file(), 'missing NX721J header')
+    require('osfmk/arm64/houji_pac_config.c standard' in (source/'osfmk/conf/files.arm64').read_text(),
+            'missing loader metadata source')
+else:
+    require('zorn26_boot_stage328(0xa7)' in (source/pe).read_text(), 'missing iOS 26 reference layer')
 before={n:(source/n).read_text(encoding='utf-8') for n in paths}
 src=dict(before)
 # No early C calls between the idle thread and scheduler. These two stages are RAM stores only.

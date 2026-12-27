@@ -59,6 +59,10 @@ def main(work, out):
                         break
         if len(errors) >= 60:
             break
+    for path in work.glob('build-*/logs/xnu.log'):
+        with path.open('rb') as stream:
+            stream.seek(max(0, path.stat().st_size - 256*1024))
+            (out/'xnu.log').write_bytes(stream.read())
     for path in work.glob('build-*/kernel-report.json'):
         shutil.copyfile(path, out/path.name)
     pid = work/'pid1/pid1-receipt.json'
@@ -69,13 +73,18 @@ def main(work, out):
         for line in errors[:8]:
             print('::error::'+line.replace('%', '%25'))
     files = sorted(work.glob('build-*/obj26/**/mach.*.unstripped'))
+    if not files:
+        files = sorted(work.glob('build-*/obj26/**/mach.*.unstripped.noctf'))
     files += sorted(work.glob('build-*/kernel/kernel.macho'))
     report['candidates'] = [p.name for p in files]
     try:
         if not files:
             raise ValueError('No unstripped linked kernel. Inspect build and subsystem logs.')
         p = files[0]
-        report.update(inspect(p.read_bytes()))
+        raw = p.read_bytes()
+        if b'DEVELOPMENT_ARM64_NX721J' not in raw or b'Darwin Kernel Version 25.6.0' not in raw:
+            raise ValueError('Unexpected diagnostic target or kernel version')
+        report.update(inspect(raw))
         print(json.dumps(report, indent=2))
         driver = work/'sources/UniXNU-zorn/patches/ios26-from-scratch/uefi/darwinboot26/DarwinBootPkg/Driver'
         tool = work/'verify-loader'

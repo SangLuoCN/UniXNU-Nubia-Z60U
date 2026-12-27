@@ -48,12 +48,12 @@ jobs:
         run: |
           set -eo pipefail
           python3 -u ios26/build.py pid1 --out "$RUNNER_TEMP/nx" 2>&1 | tee out/report/pid1.log
-      - name: Compile arm64e XNU and storage and attempt link
+      - name: Build and link DEVELOPMENT_ARM64_NX721J
         if: ${{ !cancelled() && steps.sources.outcome == 'success' }}
         shell: bash
         run: |
           set -eo pipefail
-          python3 -u ios26/build.py kernel --jobs 4 --out "$RUNNER_TEMP/nx" 2>&1 | tee out/report/build.log
+          python3 -u ios26/diagnostic.py --jobs 4 --out "$RUNNER_TEMP/nx" 2>&1 | tee out/report/build.log
       - name: Verify diagnostic kernel and report errors
         if: ${{ !cancelled() }}
         run: python3 -u ios26/ci_report.py "$RUNNER_TEMP/nx" out/report

@@ -1,0 +1,66 @@
+name: NX721J 23G90 kernel
+on:
+  push:
+    branches: ['nx721j/23g90-diagnostics']
+    paths:
+      - '.github/workflows/nx721j-23g90.yml'
+      - 'ios26/**'
+      - '!ios26/**/*.md'
+permissions:
+  contents: read
+concurrency:
+  group: nx721j-23g90-kernel
+  cancel-in-progress: false
+jobs:
+  kernel:
+    if: github.repository == 'SangLuoCN/UniXNU-Nubia-Z60U' && github.event.repository.private == false
+    runs-on: macos-26-intel
+    timeout-minutes: 55
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      GIT_TERMINAL_PROMPT: '0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Check Xcode and host tools
+        shell: bash
+        run: |
+          set -eo pipefail
+          mkdir -p "$RUNNER_TEMP/nx" out/report
+          if ! test -x "$(brew --prefix bison)/bin/bison"; then brew install bison; fi
+          export HOST_BISON="$(brew --prefix bison)/bin/bison"
+          echo "HOST_BISON=$HOST_BISON" >> "$GITHUB_ENV"
+          { uname -m; python3 --version; df -h "$RUNNER_TEMP"; python3 -u ios26/build.py doctor; } 2>&1 | tee out/report/doctor.log
+      - name: Check pinned XNU, patches and hook order
+        id: sources
+        shell: bash
+        run: |
+          set -eo pipefail
+          python3 -u ios26/build.py test --out "$RUNNER_TEMP/nx" 2>&1 | tee out/report/test.log
+      - name: Build PID 1 from pinned sources
+        shell: bash
+        run: |
+          set -eo pipefail
+          python3 -u ios26/build.py pid1 --out "$RUNNER_TEMP/nx" 2>&1 | tee out/report/pid1.log
+      - name: Compile arm64e XNU and storage and attempt link
+        if: ${{ !cancelled() && steps.sources.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -eo pipefail
+          python3 -u ios26/build.py kernel --jobs 4 --out "$RUNNER_TEMP/nx" 2>&1 | tee out/report/build.log
+      - name: Verify diagnostic kernel and report errors
+        if: ${{ !cancelled() }}
+        run: python3 -u ios26/ci_report.py "$RUNNER_TEMP/nx" out/report
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() }}
+        with:
+          name: nx721j-23g90-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/report/
+          retention-days: 1
+          if-no-files-found: warn

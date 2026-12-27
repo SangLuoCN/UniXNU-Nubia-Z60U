@@ -207,11 +207,38 @@ def stage_payload(args: argparse.Namespace, kernel: Path, adt: Path,
         os.utime(path, (EPOCH, EPOCH))
 
 
+def build_menu_probe(output: Path, size_mib: int) -> int:
+    """A visible FAT handoff test, with no kernel, disk operation or UFS probe."""
+    output = output.expanduser().resolve()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="nx721j-menu-", dir=output.parent) as d:
+        stage = Path(d) / "stage"
+        folder = stage / "EFI" / "UniXNU"
+        folder.mkdir(parents=True)
+        config = folder / "unixnu.toml"
+        config.write_text(
+            'version = 1\n[boot]\ntimeout = 15\ndefault = "nx721j"\n'
+            '[ui]\ntitle = "NX721J FAT OK"\n[kits]\nautoload = false\n'
+            '[[entry]]\nid = "nx721j"\ntitle = "NX721J FAT OK - Return to firmware"\n'
+            'type = "action"\naction = "exit"\n', encoding="ascii", newline="\n")
+        for item in [stage, *stage.rglob("*")]:
+            os.utime(item, (EPOCH, EPOCH))
+        temp_image = Path(d) / "nx721j-menu.img"
+        write_fat_volume(stage, temp_image, "NX721J", size_mib)
+        if subprocess.check_output(["mtype", "-i", str(temp_image), "::/EFI/UniXNU/unixnu.toml"]) != config.read_bytes():
+            fail("menu FAT readback failed")
+        os.replace(temp_image, output)
+    print(f"NX721J menu-only FAT: {output} ({size_mib} MiB), sha256={sha256(output)}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--kernel", type=Path, required=True,
+    parser.add_argument("--menu-only", action="store_true",
+                        help="only display NX721J FAT OK, then return to firmware")
+    parser.add_argument("--kernel", type=Path,
                         help="NX721J ARM64 Mach-O kernel; no board default is used")
-    parser.add_argument("--adt", type=Path, required=True,
+    parser.add_argument("--adt", type=Path,
                         help="NX721J Apple device-tree sidecar generated from target facts")
     parser.add_argument("--output", type=Path, required=True,
                         help="output FAT image; this is a host-side artifact")
@@ -239,6 +266,15 @@ def main() -> int:
         fail("--volume-label must be 1-11 ASCII letters, digits, underscore, or hyphen")
     if FORBIDDEN_IDENTITY.search(args.title):
         fail("menu title contains a non-NX721J identity")
+
+    if args.menu_only:
+        if any((args.kernel, args.adt, args.trust_cache, args.data_ramdisk, args.kernel_arg)) or args.volume_label != "NX721J":
+            fail("--menu-only does not accept kernel inputs or alternate labels")
+        if not 36 <= args.size_mib <= 252:
+            fail("menu-only FAT32 must fit the NX721J window (36 to 252 MiB)")
+        return build_menu_probe(args.output, args.size_mib)
+    if not args.kernel or not args.adt:
+        fail("both --kernel and --adt are required unless using --menu-only")
 
     kernel = require_file(args.kernel, "kernel")
     adt = require_file(args.adt, "ADT")

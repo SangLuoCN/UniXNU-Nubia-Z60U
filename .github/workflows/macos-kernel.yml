@@ -44,8 +44,21 @@ jobs:
           repository: ${{ inputs.unixnu_repository || 'UniXNU/UniXNU' }}
           ref: ${{ inputs.unixnu_ref || 'd1559e69a1c181e68ecfe70a721bc0a436caf2e7' }}
           path: unixnu
-          submodules: recursive
+          submodules: false
           token: ${{ secrets.UNIXNU_DEVICE_TOKEN || github.token }}
+
+      - name: Fetch only the pinned CPU and passive storage components
+        run: |
+          # The old NativeMetal gitlink is unavailable. This probe has no GPU.
+          # UniXNU fetch/build also update submodules. Keep the selection local
+          # to this CI checkout for those subsequent invocations.
+          git -C unixnu config --local --unset-all submodule.active || true
+          for module in drivers/ArmDTPlatform drivers/ArmCpu drivers/NativeUfs kits/NativePrelink; do
+            git -C unixnu config --local --add submodule.active "$module"
+          done
+          git -C unixnu submodule update --init --recursive --depth 1
+          git config --local submodule.drivers/NativeNovatekTouch.update none
+          git config --local submodule.drivers/ShengPreflight.update none
 
       - name: Set up Python
         uses: actions/setup-python@v5

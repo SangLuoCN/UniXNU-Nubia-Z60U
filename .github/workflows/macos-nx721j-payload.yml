@@ -6,11 +6,9 @@ on:
       kernel_run_id:
         description: Successful NX721J kernel workflow run ID
         required: true
-        default: "40170533131"
       kernel_artifact_name:
         description: Kernel artifact name from that run
         required: true
-        default: nx721j-kernel-14
       dram_base:
         description: First verified contiguous DRAM bank base
         required: true

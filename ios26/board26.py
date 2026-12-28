@@ -4,11 +4,11 @@ import json
 import runpy
 from pathlib import Path
 
+import platform26
+import root26
 import sources
 from firmware26 import CORE_PIN, require, revision
-from geometry26 import geometry, gpt_headers
-
-ROOT_UNITS = {"ZornHfsRoot26.cpp", "ZornRootPlatform26.cpp"}
+from geometry26 import gpt_headers
 
 
 def port_ufs(ref, dest, geom):
@@ -37,7 +37,7 @@ static_assert(ZornUfsCore26::writableBlocks == {geom["data_blocks_including_meta
     return dst
 
 
-def compile_board(ref, cache, lab, snapshots, jobs=6):
+def compile_board(ref, cache, lab, snapshots, jobs=6, root=None):
     require(revision(ref) == sources.K80 and revision(lab / "UniXNU") == CORE_PIN, "Source revisions")
     dest = lab / "kernel"
     k = runpy.run_path(str(ref / "scripts/build-zorn-ios26-kernel.py"))
@@ -46,37 +46,67 @@ def compile_board(ref, cache, lab, snapshots, jobs=6):
     )["upstreams"]
     up = sources.fetch(cache, pins)
     orig = json.loads(k["BOARD_MANIFEST"].read_text())
-    geom = geometry(ref, snapshots)
     inc = dest / "nx-headers"
+    inc.mkdir(exist_ok=True)
+    geom = root26.headers(ref, lab, snapshots, inc, root)
     gpt_headers(inc, geom)
-    # RootStartup and UfsOwner use only the window predicate. No volume
-    # identity is manufactured here. The header() predicate requires bind().
-    (inc / "ZornRootWindow26.h").write_text("#error Missing verified NX721J root volume\n")
-    (inc / "ZornHfsImage26.h").write_text(f"""#pragma once
-#include <stdint.h>
-namespace ZornHfsImage26 {{
-constexpr uint64_t Bytes={geom["root_bytes"]}ULL;
-constexpr uint64_t Start={geom["root_absolute_byte_start"]}ULL;
-static_assert((Start & 4095)==0 && ((Start+Bytes-1)>>12)<=0xffffffffULL);
-static inline bool window(int index,uint64_t start,uint64_t bytes) {{
-    return index=={geom["root_mdev_index"]} && start==Start && bytes==Bytes;
-}}
-}}
-""")
+    service = dest / "NX721JTouchEventService26.cpp"
+    source = (ref / "native/ios26/board/ZornTouchEventService26.cpp").read_text()
+    require(source.count("Redmi K80 FT3683 Touchscreen") == 1, "Unexpected HID provider")
+    service.write_text(source.replace("Redmi K80 FT3683 Touchscreen", "Nubia Z60 Ultra Goodix Berlin"))
     ufs = port_ufs(ref, dest, geom)
+    overrides = platform26.board_sources(ref, dest)
+    overrides["ZornUiSceneService269.cpp"] = platform26.touch_observers(
+        ref, dest, overrides["ZornUfsOwner26.cpp"]
+    )
     subset = []
     for u in orig["units"]:
         name = Path(u["source"]).name
-        if name in ROOT_UNITS or name.startswith(("ZornTouch", "ZornFt3683", "ZornPlatformRecordStart")):
+        if name in (
+            "ZornTouchHost26.cpp",
+            "ZornTouchBoard26.cpp",
+            "ZornPlatformRecordStart26.cpp",
+        ) or name.startswith("ZornFt3683"):
             continue
         if name == "ZornUfsCore26.cpp":
             u["source"] = str(ufs)
+        if name == "ZornTouchEventService26.cpp":
+            u["source"] = str(service)
+        if name == "ZornHfsRoot26.cpp":
+            require(
+                {"ZORN26_SIGNED_ROOT_POLICY", "ZORN26_SIGNED_NATIVE_ROOT"} <= set(u["defines"]),
+                "Signed root flags",
+            )
+        if name == "ZornTouchPlatform26.cpp":
+            u["source"] = str(Path(__file__).resolve().with_name("NX721JTouch26.cpp"))
+            u["output"] = "1305-NX721JTouch26.cpo"
+        if name in overrides:
+            u["source"] = str(overrides[name])
         subset.append(u)
     require(sum(u["source"] == str(ufs) for u in subset) == 1, "No UFS core")
     manifest = dest / "nx-board-compile.json"
     manifest.write_text(json.dumps({"units": subset}, indent=2) + "\n")
+    # Don't let an earlier successful compile hide a newly rejected unit.
+    for u in subset:
+        name = u["output"]
+        require(Path(name).name == name and name.endswith((".o", ".cpo")), "Invalid board object")
+        (dest / "board-objs" / name).unlink(missing_ok=True)
+    (dest / "nx-geometry.json").write_text(json.dumps(geom, indent=2) + "\n")
+    gpu = lab / "firmware/gpu"
+    if gpu.is_dir():
+        from firmware26 import sha
+
+        expected = json.loads((ref / "native/gpu-owned/firmware-pins.json").read_text())
+        for component in expected.values():
+            binary = gpu / Path(component["path"]).name
+            require(
+                binary.is_file()
+                and binary.stat().st_size == component["bytes"]
+                and sha(binary) == component["sha256"],
+                f"GPU firmware revision mismatch: {binary.name}",
+            )
+    else:
+        gpu = lab / "linux-firmware/gpu"
     stage = k["stage_board"]
     stage.__globals__["BOARD_MANIFEST"] = manifest
-    stage(
-        up, dest, lab / "UniXNU", k["detect_sdk"](None), jobs, lab / "linux-firmware/gpu", gen_dev_dir=inc
-    )
+    stage(up, dest, lab / "UniXNU", k["detect_sdk"](None), jobs, gpu, gen_dev_dir=inc)

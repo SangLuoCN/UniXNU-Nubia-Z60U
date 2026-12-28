@@ -65,6 +65,9 @@ def verify_host(ref, lab, out, snapshots, uefi):
         "Retained 24A446 extent changed",
     )
     adt = tree26.board_tree(ref)
+    import platform26
+
+    platform26.test_selection(ref, adt)
     path = lab / "board-only.adt"
     path.write_bytes(adt)
     with tempfile.TemporaryDirectory(dir=lab) as scratch:
@@ -118,7 +121,32 @@ def verify_host(ref, lab, out, snapshots, uefi):
             tmp / "layout",
         )
         fw.call(tmp / "layout", snapshots / "primary.observed", snapshots / "backup.observed")
+        fw.call(
+            "xcrun",
+            "--sdk",
+            "macosx",
+            "clang++",
+            "-std=c++17",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-fsanitize=address,undefined",
+            "-iquote",
+            ref / "native/ios26/board/include",
+            "-iquote",
+            ref / "native/ios26-ft313",
+            HERE / "test_goodix26.cpp",
+            "-o",
+            tmp / "berlin",
+        )
+        fw.call(tmp / "berlin")
         test_binding(ref, lab, tmp, geom)
+        import host_tests26
+
+        host_tests26.readback(tmp)
+        host_tests26.shim_size(uefi)
+        if (lab / "kernel/nx-geometry.json").exists():
+            host_tests26.check_objects(lab)
     print("PASS host-only checks; no boot image or live device tested")
 
 
@@ -180,6 +208,7 @@ def main():
             "wifi",
             "iris",
             "link-audit",
+            "verify-root",
             "test",
             "root",
         ],
@@ -189,6 +218,10 @@ def main():
     p.add_argument("--output", type=Path)
     p.add_argument("--ipsw", type=Path, default=Path.home() / "Downloads" / inputs.NAME)
     p.add_argument("--volumes", type=Path)
+    p.add_argument("--receipt", type=Path)
+    p.add_argument(
+        "--trusted-key", type=Path, help="Previously trusted public anchor, independent of receipt"
+    )
     a = p.parse_args()
     base = a.workspace.resolve()
     lab = (a.lab or base / ".local-build/nx26").resolve()
@@ -237,9 +270,21 @@ def main():
         if report["make_exit"]:
             fw.require(any("Undefined symbols" in e for e in report["errors"]), "Unexpected make error")
             print("Reference object stage only. External symbols still unresolved.")
+    elif a.stage == "verify-root":
+        import root26
+
+        fw.require(
+            a.receipt and a.trusted_key, "A signed receipt and independent public key are required"
+        )
+        root26.verify_policy(ref, lab, out / "root/ios26-root.hfsx", snapshots, a.receipt, a.trusted_key)
     elif a.stage == "board":
-        board26.compile_board(ref, cache, lab, snapshots)
-    elif a.stage in ("metal", "wifi", "iris"):
+        root = out / "root/ios26-root.hfsx"
+        board26.compile_board(ref, cache, lab, snapshots, root=root if root.exists() else None)
+    elif a.stage == "wifi":
+        import wireless26
+
+        wireless26.build(ref, lab)
+    elif a.stage in ("metal", "iris"):
         import components26
 
         components26.rebuild(a.stage, lab, cache)

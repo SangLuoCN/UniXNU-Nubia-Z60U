@@ -49,6 +49,8 @@ def board_tree(ref, bound=None):
         props[i] = (key, value)
 
     replace(tree, "compatible", COMPATIBLE)
+    method = dict(k["find_node"](tree, "/psci")[0])["method"]
+    k["find_node"](tree, "/chosen")[0].append(("psci-method", method))
     arm = k["find_node"](tree, "/arm-io")
     hc = k["find_node"](tree, "/arm-io/ufshc")
     hc[0].extend([("iommus", struct.pack("<III", 2, 0x60, 0)), ("dma-coherent", b"")])
@@ -97,6 +99,7 @@ def verify(ref, blob, header=None):
     check_interrupts.check(blob, ref)
     t = check_interrupts.nodes(blob, ref)
     chosen = t["/chosen"]
+    require(chosen.get("psci-method") == t["/psci"]["method"] == b"smc\0", "Inconsistent PSCI handoff")
     require(t[""]["compatible"] == COMPATIBLE, "Wrong target")
     require(t["/chosen/memory-map"].get("TrustCache") == bytes(16), "TrustCache reservation")
     require(

@@ -31,6 +31,9 @@ def common(ref, core, cache, dest, jobs=6):
         else:
             os.environ["GIT_CEILING_DIRECTORIES"] = env
     hfs_headers(dest)
+    import platform26
+
+    platform26.prepare_xnu(dest)
     k["stage_support"](up, dest, sdk, bison, jobs)
     k["stage_storage"](up, dest, sdk, jobs)
 
@@ -226,6 +229,15 @@ def link_audit(ref, lab):
                     if item.suffix in (".o", ".cpo", ".a") and item.is_file():
                         require(item.resolve().is_relative_to(src), "Foreign object")
                         shutil.copyfile(item, target / item.name)
+        import root26
+
+        kernel_payload_objects(kernel, dest, lab)
+        binding = root26.bound_data(lab, json.loads((kernel / "nx-geometry.json").read_text()))
+        if binding:
+            import shutil
+
+            for name in ["ZornVerifiedRootTable26.o", "ZornVerifiedRootPolicyBytes26.o"]:
+                shutil.copyfile(binding / name, dest / "verified-root-policy" / name)
         try:
             k["stage_link"](dest, k["detect_sdk"](None))
         finally:
@@ -234,3 +246,64 @@ def link_audit(ref, lab):
             p = dest / "kernel/link.filelist"
             if p.is_file():
                 (lab / "audit-filelist.txt").write_text(p.read_text().replace(str(dest), "$AUDIT"))
+
+
+def kernel_payload_objects(kernel, dest, lab):
+    """Assemble data-only units with the same kernel ABI as the consuming objects."""
+    import struct
+    import subprocess
+
+    from firmware26 import sha
+
+    report = {}
+    for name in (
+        "ath12k-wifi-objs/ZornWifiFwData",
+        "ath12k-wifi-objs/ZornWifiDiagData",
+        "ath12k-wifi-objs/ZornWpaSupplicantData",
+        "poster-init/ZornPosterInitData",
+        "native-metal-r3/ZornMetalBundleData",
+        "zorn-audio-objs/ZornMav25FwData",
+    ):
+        src = kernel / (name + ".S")
+        original = src.with_suffix(".o")
+        target = dest / (name + ".o")
+        require(
+            src.is_file() and original.is_file() and not src.is_symlink(),
+            "Missing bundle assembly: " + name,
+        )
+        subprocess.run(
+            [
+                "xcrun",
+                "--sdk",
+                "iphoneos",
+                "clang",
+                "-target",
+                "arm64e-apple-ios26.0",
+                "-mkernel",
+                "-c",
+                "-x",
+                "assembler-with-cpp",
+                str(src),
+                "-o",
+                str(target),
+            ],
+            check=True,
+        )
+        old = original.read_bytes()
+        new = target.read_bytes()
+        magic, arch, abi, kind = struct.unpack_from("<IIII", new)
+        require(
+            (magic, arch, abi, kind) == (0xFEEDFACF, 0x0100000C, 0xC0000002, 1),
+            "Bad kernel object: " + name,
+        )
+        require(
+            old[:8] == new[:8] and old[12:] == new[12:],
+            "Object data or symbol layout changed during ABI rebuild: " + name,
+        )
+        report[name] = {
+            "source_sha256": sha(original),
+            "kernel_sha256": sha(target),
+            "matching_content_outside_cpu_subtype": True,
+            "abi": "arm64e.kernel",
+        }
+    (lab / "kernel-abi.json").write_text(json.dumps(report, indent=2) + "\n")

@@ -18,11 +18,7 @@ def rebuild(stage, lab, cache):
     call("git", "-C", ref, "diff", "--quiet", "HEAD", "--")
     dest = lab / "kernel"
     k = runpy.run_path(str(ref / "scripts/build-zorn-ios26-kernel.py"))
-    if stage == "wifi":
-        pkg = lab / "Ath12kWifi"
-        call(sys.executable, pkg / "tools/fetch-sources.py", "--check")
-        call(sys.executable, ref / "scripts/build-ath12k-wifi.py", pkg, dest / "ath12k-wifi-objs")
-    elif stage == "iris":
+    if stage == "iris":
         call(sys.executable, ref / "drivers/QcomIris/tools/fetch-sources.py", "--offline")
         pins = json.loads(k["UPSTREAMS_FILE"].read_text())["upstreams"]
         up = sources.fetch(cache, pins)
@@ -92,7 +88,11 @@ def collect(lab, out):
     for log in [
         "verify.log",
         "apple-archive-check.log",
-        "test2.log",
+        "test-current.log",
+        "verified-root-tests.log",
+        "kernel-abi.json",
+        "wifi-inputs.json",
+        "wifi-full.log",
         "audit-link.log",
         "linux-firmware/verification.json",
         "kernel/reference-compile.json",
@@ -116,6 +116,24 @@ def collect(lab, out):
         "ath12k-wifi-objs",
     ]
     counts = {name: sum(p.suffix in (".o", ".cpo") for p in (kernel / name).iterdir()) for name in groups}
+    missing_groups = {"root": [], "gpu": [], "iris": [], "other": []}
+    for symbol in unresolved:
+        if "ZornGen7" in symbol:
+            category = "gpu"
+        elif symbol.startswith("_zorn_iris_fw_"):
+            category = "iris"
+        elif "Root" in symbol or "ZornHfsImage26" in symbol:
+            category = "root"
+        else:
+            category = "other"
+        missing_groups[category].append(symbol)
+    units = json.loads((kernel / "nx-board-compile.json").read_text())["units"]
+    missing = [u["output"] for u in units if not (kernel / "board-objs" / u["output"]).is_file()]
+    total = len(
+        json.loads((lab / "UniXNU-zorn/patches/ios26-from-scratch/board-manifest.json").read_text())[
+            "units"
+        ]
+    )
     record = {
         "target": "NX721J",
         "os": sources.PROFILE,
@@ -124,9 +142,17 @@ def collect(lab, out):
         "observed_link_inputs": attempted,
         "unresolved_count": len(unresolved),
         "unresolved": unresolved,
+        "unresolved_by_dependency": {k: len(v) for k, v in missing_groups.items()},
+        "upstream_board_units": total,
+        "selected_board_units": len(units),
+        "missing_board_objects": missing,
+        "goodix_bus_connected": False,
+        "linker_warnings": sorted(
+            set(re.findall(r"ld: warning: (.*)", errors.replace(str(lab.parent.parent), "$WORK")))
+        ),
         "intermediate_objects": counts,
         "linked_kernel": False,
-        "root_bound": False,
+        "root_bound": json.loads((kernel / "nx-geometry.json").read_text())["root_bound"],
         "bootable": False,
         "device_tested": False,
     }

@@ -16,7 +16,7 @@ def digest(path):
         return hashlib.file_digest(src, 'sha256').hexdigest()
 
 
-def stage(path, work):
+def stage(path, work, *, verify_archives_only=False):
     if not path.is_file() or path.stat().st_size != LOCK['bytes']:
         raise ValueError(f'Expected local {NAME} ({LOCK["bytes"]} bytes) at {path}')
     print('Verifying IPSW SHA-256', path, flush=True)
@@ -38,6 +38,12 @@ def stage(path, work):
             if entry != r['member'] or z.getinfo(entry).file_size != r['bytes']:
                 raise ValueError(key)
             target = dest / Path(entry).name
+            if verify_archives_only and entry.endswith('.aea'):
+                with z.open(entry) as stream:
+                    if hashlib.file_digest(stream, 'sha256').hexdigest() != r['sha256']:
+                        raise ValueError(key + ' archive checksum mismatch')
+                print('PASS', key, entry, 'verified inside IPSW', flush=True)
+                continue
             if target.exists():
                 if not target.is_file() or target.is_symlink() or digest(target) != r['sha256']:
                     raise ValueError(f'Existing component differs. Move it aside before retrying: {target}')

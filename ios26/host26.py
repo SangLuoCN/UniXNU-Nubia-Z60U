@@ -1,0 +1,277 @@
+"""Local 23G90 host stages. No boot, flash, remote or physical-device entry point."""
+
+import argparse
+import json
+import os
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import board26
+import common26
+import data_seed
+import firmware26 as fw
+import geometry26
+import inputs
+import mac_root
+import sources
+import tree26
+
+HERE = Path(__file__).resolve().parent
+
+
+def save(path, obj):
+    path.write_text(json.dumps(obj, indent=2, ensure_ascii=False) + "\n")
+
+
+def verify_host(ref, lab, out, snapshots, uefi):
+    arch = lab / "uefi/Build/nx721jPkg/DEBUG_CLANGPDB"
+    fw.publish(arch, uefi, out)
+    pid = out / "pid1/init"
+    fw.call("codesign", "--verify", "--strict", pid)
+    fw.require(
+        not subprocess.check_output(["xcrun", "nm", "-u", pid]).strip(), "Unresolved PID 1 symbols"
+    )
+    fw.require(
+        fw.sha(pid) == json.loads((pid.parent / "pid1-receipt.json").read_text())["sha256"],
+        "PID 1 digest",
+    )
+    tcache = out / "tc/original-static-23g90.bundle"
+    fw.require(
+        fw.sha(tcache) == "8fd4ebf72a1c7517f6f324feb45a665a49ec79be6c733ce1e01f6d27e2983a91",
+        "Static module",
+    )
+    data = out / "data"
+    fw.require(
+        fw.sha(data / "shngdata-init-33blocks.bin")
+        == "2eb1b9053508e9e8567efdb2cab238ffc7f5353f85a9b5569647071052c67975",
+        "Data overlay",
+    )
+    fw.require(
+        fw.sha(data / "NX721J-23G90-Data-seed.hfsx")
+        == "b40a70d40bb06248ff015450227be413263ee4474df6e8dcb50abf9b7cac2df1",
+        "Data seed",
+    )
+    geom = geometry26.geometry(ref, snapshots)
+    inc = out / "geometry"
+    geometry26.gpt_headers(inc, geom)
+    save(inc / "layout-only.json", geom)
+    fw.require(not geom["root_bound"] and "root_image_sha256" not in geom, "Borrowed root identity")
+    fw.require(
+        geom["log_relative_lba"] * 4096 < 16633561088 < geom["root_relative_byte_start"],
+        "Retained 24A446 extent changed",
+    )
+    adt = tree26.board_tree(ref)
+    path = lab / "board-only.adt"
+    path.write_bytes(adt)
+    with tempfile.TemporaryDirectory(dir=lab) as scratch:
+        tmp = Path(scratch)
+        drv = lab / "core/drivers/DarwinBoot/DarwinBootPkg/Driver"
+        fw.call(
+            "xcrun",
+            "--sdk",
+            "macosx",
+            "clang",
+            "-O2",
+            "-I",
+            drv,
+            HERE / "test_loader26.c",
+            "-o",
+            tmp / "loader",
+        )
+        fw.call(tmp / "loader", path, tcache)
+        truncated = tmp / "truncated"
+        truncated.write_bytes(adt[:-1])
+        fw.require(
+            subprocess.run([tmp / "loader", truncated, tcache], check=False).returncode == 2,
+            "Truncated ADT accepted",
+        )
+        truncated.write_bytes(tcache.read_bytes()[:-1])
+        fw.require(
+            subprocess.run([tmp / "loader", path, truncated], check=False).returncode == 3,
+            "Truncated trust cache accepted",
+        )
+        (tmp / "libkern").mkdir()
+        shutil.copyfile(lab / "kernel/xnu-src/libkern/libkern/crc.h", tmp / "libkern/crc.h")
+        fw.call(
+            "xcrun",
+            "--sdk",
+            "macosx",
+            "clang++",
+            "-std=c++17",
+            "-Wall",
+            "-Werror",
+            "-DZORN_UNIXNU64=1",
+            "-DZORN_DATA_8G=1",
+            "-I",
+            tmp,
+            "-I",
+            inc,
+            "-I",
+            ref / "native/ios26/board/unit_hdrs/1233-ZornUfsCore26",
+            HERE / "test_layout26.cpp",
+            "-lz",
+            "-o",
+            tmp / "layout",
+        )
+        fw.call(tmp / "layout", snapshots / "primary.observed", snapshots / "backup.observed")
+        test_binding(ref, lab, tmp, geom)
+    print("PASS host-only checks; no boot image or live device tested")
+
+
+def test_binding(ref, lab, tmp, geom):
+    # A synthetic fixture is used in temporary host tests only. No root or ADT is packaged.
+    g = dict(
+        geom,
+        root_bound=True,
+        root_image_sha256="12" * 32,
+        root_hfs_volume_id_hex="34" * 8,
+        root_volume_uuid="aaaaaaaa-bbbb-3ccc-8ddd-eeeeeeeeeeee",
+    )
+    path = tmp / "fixture.json"
+    save(path, g)
+    k = runpy.run_path(str(ref / "scripts/build-zorn-ios26-kernel.py"))
+    inc, _ = k["generate_device_geometry_headers"](tmp, path)
+    geometry26.gpt_headers(tmp / "nx", geom)
+    for name in ("ZornUnixnu64.h", "ZornPlatformGptPins26.h"):
+        fw.require(
+            (inc / name).read_bytes() == (tmp / "nx" / name).read_bytes(), "GPT template drift: " + name
+        )
+    header = (inc / "ZornRootWindow26.h").read_text()
+    adt = tree26.board_tree(ref, g)
+    fixed = tree26.board_compatible(header)
+    tree26.verify(ref, adt, fixed)
+    for case, bad in [
+        ("K80 identity", header),
+        ("wrong digest", fixed.replace("0x12,0x12", "0x11,0x12", 1)),
+        ("wrong window", fixed.replace("WindowBytes[] = {0x0,", "WindowBytes[] = {0x1,", 1)),
+    ]:
+        try:
+            tree26.verify(ref, adt, bad)
+        except ValueError:
+            continue
+        raise ValueError("Accepted " + case)
+    try:
+        tree26.board_tree(ref, geom)
+    except ValueError:
+        pass
+    else:
+        raise ValueError("Missing root was accepted")
+    print("PASS synthetic root/header, identity, missing digest, wrong digest and window negatives")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument(
+        "stage",
+        choices=[
+            "inputs",
+            "firmware",
+            "install",
+            "common",
+            "board",
+            "audio",
+            "libraries",
+            "supplicant",
+            "metal",
+            "wifi",
+            "iris",
+            "link-audit",
+            "test",
+            "root",
+        ],
+    )
+    p.add_argument("--workspace", type=Path, default=HERE.parents[2])
+    p.add_argument("--lab", type=Path)
+    p.add_argument("--output", type=Path)
+    p.add_argument("--ipsw", type=Path, default=Path.home() / "Downloads" / inputs.NAME)
+    p.add_argument("--volumes", type=Path)
+    a = p.parse_args()
+    base = a.workspace.resolve()
+    lab = (a.lab or base / ".local-build/nx26").resolve()
+    out = (a.output or base / "Z60U-output/NX721J-iOS26.6.2").resolve()
+    cache = base / "references/UniXNU-Nubia-Z60U/out/nx721j-23g90/sources"
+    ref = base / "references/UniXNU-zorn"
+    uefi = base / "references/UEFI-Nubia-Z60U"
+    snapshots = base / "inputs/NX721J-R28-install"
+    core = lab / "UniXNU"
+    for folder in (lab, out):
+        fw.require(not str(folder).startswith("/dev/"), "Host workspace only")
+        folder.mkdir(exist_ok=True, parents=True)
+    fw.require(fw.revision(ref) == sources.K80, "Wrong K80 main revision")
+    fw.call("git", "-C", ref, "diff", "--quiet", "HEAD", "--")
+    install = runpy.run_path(str(ref / "scripts/prepare-zorn-ios26-install.py"))
+    if a.stage == "inputs":
+        inputs.stage(a.ipsw, lab, verify_archives_only=True)
+        fw.call(
+            sys.executable,
+            ref / "scripts/prepare-zorn-trustcache.py",
+            "--ios26",
+            "--ipsw",
+            a.ipsw,
+            "--output",
+            out / "tc",
+        )
+    elif a.stage == "firmware":
+        fw.publish(fw.firmware(lab, ref, uefi, core), uefi, out)
+    elif a.stage == "install":
+        pins = json.loads(
+            (ref / "profiles/os" / sources.PROFILE / "from-scratch-upstreams.json").read_text()
+        )["upstreams"]
+        sources.fetch(cache, pins, ("hakios",))
+        fw.require(not (cache / "hakios-reference").exists(), "Unexpected PID 1 source override")
+        install["stage_build_pid1"](cache, out, None)
+        data_seed.build(install, out)
+    elif a.stage == "common":
+        common26.common(ref, core, cache, lab / "kernel")
+        common26.reference_headers(ref, lab)
+        report = common26.check_objects(ref, cache, lab / "kernel")
+        fw.require(
+            all(report["objects"].values())
+            and not any("error:" in e and "linker command failed" not in e for e in report["errors"]),
+            "XNU compilation errors",
+        )
+        if report["make_exit"]:
+            fw.require(any("Undefined symbols" in e for e in report["errors"]), "Unexpected make error")
+            print("Reference object stage only. External symbols still unresolved.")
+    elif a.stage == "board":
+        board26.compile_board(ref, cache, lab, snapshots)
+    elif a.stage in ("metal", "wifi", "iris"):
+        import components26
+
+        components26.rebuild(a.stage, lab, cache)
+    elif a.stage == "libraries":
+        common26.verified_libs(ref, lab)
+    elif a.stage == "supplicant":
+        import wifi26
+
+        wifi26.supplicant(ref, lab)
+    elif a.stage == "link-audit":
+        common26.link_audit(ref, lab)
+    elif a.stage == "audio":
+        fw.require(fw.sha(a.ipsw) == inputs.LOCK["sha256"], "IPSW checksum mismatch")
+        common26.media(lab / "UniXNU-zorn", lab, cache, a.ipsw)
+    elif a.stage == "test":
+        verify_host(ref, lab, out, snapshots, uefi)
+    elif a.stage == "root":
+        folder = a.volumes or lab / "ipsw-volumes"
+        osvol, sysvol = [
+            folder / inputs.LOCK["components"][name]["member"].removesuffix(".aea")
+            for name in ("OS", "Cryptex1,SystemOS")
+        ]
+        missing = [f.name for f in (osvol, sysvol) if not f.is_file()]
+        fw.require(not missing, "Missing authorized mountable 23G90 inputs: " + ", ".join(missing))
+        app = inputs.LOCK["components"]["Cryptex1,AppOS"]
+        appvol = lab / "ipsw-volumes" / app["member"]
+        fw.require(fw.sha(appvol) == app["sha256"], "AppOS checksum")
+        verify_host(ref, lab, out, snapshots, uefi)
+        md = mac_root.compose(install, out, osvol, sysvol, appvol, out / "pid1/init")
+        tree26.bind(ref, snapshots, Path(md["root_image"]), lab / "bound-root")
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    main()

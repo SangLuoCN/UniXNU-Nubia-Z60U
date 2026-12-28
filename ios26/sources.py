@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 
 HERE = Path(__file__).resolve().parent
-K80 = '5dcfaf8675d7f7a7b390c3e0f3d5b91f9bf3a8ee'
+K80 = '87a1a2733979c9b20c8dbabdcabd13239a2070b4'
 PROFILE = 'ios-26.6.2-23G90'
 KEYS = {'xnu': 'xnu', 'hfs': 'hfs', 'hakios': 'hakios-arm64e-dada',
         'availability': 'AvailabilityVersions', 'libdispatch': 'libdispatch',

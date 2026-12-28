@@ -7,7 +7,8 @@ sheng board identity, SM8550 compatible strings, or a contiguous-memory guess.
 
 The live device exposes three DDR banks (2 GiB + 6 GiB + 8 GiB).  The
 ``dram-base``/``dram-size`` pair describes the single XNU-managed window, not
-the sum of all physical banks, so both values are required from the caller.
+the sum of all physical banks. Legacy mode requires both values. DarwinBoot26
+fills both slots from its allocated window at handoff.
 The initial bring-up should use one CPU and a qualified contiguous window.
 """
 
@@ -172,10 +173,15 @@ def build_tree(args: argparse.Namespace, cpu_regs: Sequence[int]) -> bytes:
             fail(f"resource {address:#x}/{size:#x} is outside the arm-io range; adjust --arm-io-base/--arm-io-size")
 
     chosen_properties = [
-        ("random-seed", os.urandom(64)),
+        ("random-seed", os.urandom(256 if args.darwinboot26 else 64)),
+        # Independent from random-seed. The original loader consumes and
+        # erases this optional input. Never log it or reuse the boot image.
+        *([("houji,pac-entropy", os.urandom(80))]
+          if getattr(args, "single_use", False) else []),
         ("osenvironment", cstr("main")),
         ("dram-base", u64(args.dram_base)),
         ("dram-size", u64(args.dram_size)),
+        *([("hakios,secondary-entry", u64(0))] if args.darwinboot26 else []),
         ("crypto-hash-method", cstr("sha2-384")),
         ("amfi-only-platform-code", u32(1)),
         *root_matching(args.root_match_volume_uuid),
@@ -207,22 +213,32 @@ def build_tree(args: argparse.Namespace, cpu_regs: Sequence[int]) -> bytes:
 
     gic_regions = ((GIC_DIST - args.arm_io_base, GIC_DIST_SIZE),
                    (GIC_REDIST - args.arm_io_base, GIC_REDIST_SIZE))
-    gic = node("intc", [
+    # GENERIC_GIC_V3_IRQ uses SecureDTLookupEntry("/arm-io/gic").
+    # Retain the existing intc name for the separate legacy loader.
+    # Apple IOKit indexes providers by AAPL,phandle, not Linux phandle.
+    # GIC is the root controller. Do not make it its own interrupt consumer.
+    irq_tree = getattr(args, 'iokit_irq', False)
+    irq_parent = [("interrupt-parent", u32(1))] if irq_tree else []
+    controller = [("interrupt-controller", b""), ("#interrupt-cells", u32(3)),
+                  ("AAPL,phandle", u32(1))]
+    gic = node("gic" if args.darwinboot26 else "intc", [
         ("compatible", cstr("arm,gic-v3")),
         ("reg", relative_reg(gic_regions, 0)),
         ("redistributor-stride", u64(GIC_REDIST_STRIDE)),
         ("#redistributor-regions", u32(1)),
-        ("interrupts", cells((0x1, 0x9, 0x4))),
+        *(controller if irq_tree else [("interrupts", cells((0x1, 0x9, 0x4)))]),
     ])
     timer = node("timer", [
         ("compatible", cstr("arm,armv8-timer")),
         ("clock-frequency", u32(TIMEBASE_FREQUENCY)),
+        *irq_parent,
         ("interrupts", cells(value for triplet in TIMER_INTERRUPTS for value in triplet)),
     ])
     ufs = node("ufshc", [
         ("compatible", cstr("qcom,ufshc")),
         ("status", cstr("ok")),
         ("reg", relative_reg(UFS_HC_REGIONS, args.arm_io_base)),
+        *irq_parent,
         ("interrupts", cells(UFS_INTERRUPT)),
     ])
     ufs_phy = node("ufsphy", [
@@ -269,9 +285,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True,
                         help="output Apple-format ADT file")
-    parser.add_argument("--dram-base", type=parse_integer, required=True,
+    parser.add_argument("--single-use", action="store_true",
+                        help="private one-boot host entropy for DarwinBoot26 trials only")
+    parser.add_argument("--iokit-irq", action="store_true",
+                        help="Explicit GIC provider and IRQ links for NX721J IOKit")
+    parser.add_argument("--darwinboot26", action="store_true",
+                        help="CPU0 diagnostic, runtime DRAM and secondary entry placeholders")
+    parser.add_argument("--dram-base", type=parse_integer,
                         help="explicit physical base of the XNU-managed contiguous window")
-    parser.add_argument("--dram-size", type=parse_integer, required=True,
+    parser.add_argument("--dram-size", type=parse_integer,
                         help="explicit size of the XNU-managed contiguous window")
     parser.add_argument("--owned-memory-size", type=parse_integer, default=None,
                         help="DarwinBoot allocation request, 256 MiB..8 GiB, 2 MiB aligned")
@@ -305,10 +327,30 @@ def main() -> int:
                         help="optional JSON audit report")
     args = parser.parse_args()
 
-    if args.dram_base < 0 or args.dram_size <= 0:
-        fail("--dram-base must be non-negative and --dram-size must be positive")
-    validate_window("--dram-base", args.dram_base)
-    validate_window("--dram-size", args.dram_size)
+    if args.iokit_irq and not args.darwinboot26:
+        fail("--iokit-irq requires --darwinboot26")
+    if args.single_use:
+        if not args.darwinboot26:
+            fail("Single-use trial data requires DarwinBoot26")
+        os.umask(0o077)
+    if args.darwinboot26:
+        if args.dram_base is not None or args.dram_size is not None:
+            fail("DarwinBoot26 fills /chosen DRAM fields at handoff")
+        if args.cpu_regs != [0] or args.owned_memory_size not in (None, 0x10000000):
+            fail("NX721J diagnostic requires CPU0 and a 256 MiB loader window")
+        if args.data_ramdisk or args.packed_data_ramdisk or args.root_match_volume_uuid:
+            fail("Do not bind unverified storage to the diagnostic image")
+        if not args.trust_cache:
+            fail("DarwinBoot26 diagnostic requires --trust-cache and matching bundle")
+        args.dram_base = args.dram_size = 0
+        args.owned_memory_size = 0x10000000
+    else:
+        if args.dram_base is None or args.dram_size is None:
+            fail("Legacy mode requires --dram-base and --dram-size")
+        if args.dram_base < 0 or args.dram_size <= 0:
+            fail("--dram-base must be non-negative and --dram-size must be positive")
+        validate_window("--dram-base", args.dram_base)
+        validate_window("--dram-size", args.dram_size)
     if args.owned_memory_size is not None:
         if not 0x10000000 <= args.owned_memory_size <= 0x200000000 or args.owned_memory_size % 0x200000:
             fail("--owned-memory-size must be 256 MiB..8 GiB and 2 MiB aligned")
@@ -325,7 +367,8 @@ def main() -> int:
     tree = build_tree(args, args.cpu_regs)
     output = args.output.expanduser().resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_bytes(tree)
+    with output.open("xb" if args.single_use else "wb") as stream:
+        stream.write(tree)
     print(f"NX721J ADT: {output} ({len(tree)} bytes)")
     print(f"DRAM window: {args.dram_base:#x} + {args.dram_size:#x}")
     print(f"CPUs: {','.join(f'{reg:#x}' for reg in args.cpu_regs)}")
@@ -337,6 +380,9 @@ def main() -> int:
             "target": "ZTE Nubia Z60 Ultra NX721J",
             "root_model": args.model,
             "root_compatible": ROOT_COMPATIBLE.rstrip(b"\0").decode("ascii").split("\0"),
+            "darwinboot26": args.darwinboot26,
+            "iokit_irq": args.iokit_irq,
+            "owned_memory_size": args.owned_memory_size,
             "dram_base": hex(args.dram_base),
             "dram_size": hex(args.dram_size),
             "arm_io_base": hex(args.arm_io_base),

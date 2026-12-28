@@ -172,10 +172,52 @@ def test_binding(ref, lab, tmp, geom):
     adt = tree26.board_tree(ref, g)
     fixed = tree26.board_compatible(header)
     tree26.verify(ref, adt, fixed)
+    import root26
+
+    root26.write_geometry(g, tmp / "nx")
+    actual = (tmp / "nx/ZornRootWindow26.h").read_text()
+    tree26.verify(ref, adt, actual)
+    cpp = tmp / "window.cpp"
+    cpp.write_text("""#include "ZornHfsImage26.h"
+#include <cassert>
+int main() {
+    using namespace ZornHfsImage26;
+    static_assert(sizeof(ZornRootWindow26::ImageSha256)==32);
+    assert(window(0,Start,Bytes) && !window(1,Start,Bytes) && !window(0,Start+4096,Bytes));
+    unsigned char vh[4096]{};
+    vh[1024]='H';vh[1025]='X';vh[1027]=5;
+    vh[1066]=0x10;vh[1069]=0x80;
+    for (unsigned i=0;i<8;++i) vh[1128+i]=0x34;
+    assert(header(vh,sizeof(vh)));
+    assert(!header(vh,1135));
+    vh[1128]^=1;
+    assert(!header(vh,sizeof(vh)));
+}
+""")
+    fw.call(
+        "xcrun",
+        "--sdk",
+        "macosx",
+        "clang++",
+        "-std=c++17",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-I",
+        tmp / "nx",
+        cpp,
+        "-o",
+        tmp / "window",
+    )
+    fw.call(tmp / "window")
+    print(
+        "PASS K80 and actual NX721J headers agree with ADT, compiled C++ HFSX bounds and identity checks"
+    )
+
     for case, bad in [
         ("K80 identity", header),
-        ("wrong digest", fixed.replace("0x12,0x12", "0x11,0x12", 1)),
-        ("wrong window", fixed.replace("WindowBytes[] = {0x0,", "WindowBytes[] = {0x1,", 1)),
+        ("wrong digest", actual.replace("0x12,0x12", "0x11,0x12", 1)),
+        ("wrong window", actual.replace("WindowBytes[] = {0x0,", "WindowBytes[] = {0x1,", 1)),
     ]:
         try:
             tree26.verify(ref, adt, bad)
@@ -208,7 +250,10 @@ def main():
             "wifi",
             "iris",
             "link-audit",
+            "link",
             "verify-root",
+            "sign-root",
+            "test-policy",
             "test",
             "root",
         ],
@@ -218,6 +263,9 @@ def main():
     p.add_argument("--output", type=Path)
     p.add_argument("--ipsw", type=Path, default=Path.home() / "Downloads" / inputs.NAME)
     p.add_argument("--volumes", type=Path)
+    p.add_argument("--owner-key", type=Path, help="Path to the local project signing key")
+    p.add_argument("--owner-public", type=Path, help="Independent project public key (PEM)")
+    p.add_argument("--generation", type=int)
     p.add_argument("--receipt", type=Path)
     p.add_argument(
         "--trusted-key", type=Path, help="Previously trusted public anchor, independent of receipt"
@@ -270,6 +318,27 @@ def main():
         if report["make_exit"]:
             fw.require(any("Undefined symbols" in e for e in report["errors"]), "Unexpected make error")
             print("Reference object stage only. External symbols still unresolved.")
+    elif a.stage == "test-policy":
+        import owner26
+
+        owner26.regression(ref, lab)
+    elif a.stage == "sign-root":
+        import owner26
+
+        fw.require(
+            a.owner_key and a.owner_public and a.generation, "Owner key pair and generation required"
+        )
+        print(
+            owner26.make_receipt(
+                ref,
+                lab,
+                out / "root/ios26-root.hfsx",
+                snapshots,
+                a.owner_key,
+                a.owner_public,
+                a.generation,
+            )
+        )
     elif a.stage == "verify-root":
         import root26
 
@@ -294,6 +363,8 @@ def main():
         import wifi26
 
         wifi26.supplicant(ref, lab)
+    elif a.stage == "link":
+        common26.link_audit(ref, lab, output=out, snapshots=snapshots)
     elif a.stage == "link-audit":
         common26.link_audit(ref, lab)
     elif a.stage == "audio":

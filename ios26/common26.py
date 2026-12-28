@@ -185,13 +185,17 @@ def verified_libs(ref, lab):
     print("PASS VerifiedRoot and mbedTLS library units", len(src))
 
 
-def link_audit(ref, lab):
+def link_audit(ref, lab, *, output=None, snapshots=None):
     """Invoke the reference linker in an isolated directory on existing objects."""
     import tempfile
 
     require(revision(ref) == sources.K80, "Unexpected K80 source")
     k = runpy.run_path(str(ref / "scripts/build-zorn-ios26-kernel.py"))
     kernel = lab / "kernel"
+    import link26
+
+    if output is not None:
+        geom = link26.current_inputs(ref, lab, output, snapshots)
     with tempfile.TemporaryDirectory(dir=lab, prefix="partial-link-") as scratch:
         dest = Path(scratch)
         for group in (
@@ -231,6 +235,7 @@ def link_audit(ref, lab):
                         shutil.copyfile(item, target / item.name)
         import root26
 
+        receipts = link26.retain_receipts(kernel, dest)
         kernel_payload_objects(kernel, dest, lab)
         binding = root26.bound_data(lab, json.loads((kernel / "nx-geometry.json").read_text()))
         if binding:
@@ -240,6 +245,8 @@ def link_audit(ref, lab):
                 shutil.copyfile(binding / name, dest / "verified-root-policy" / name)
         try:
             k["stage_link"](dest, k["detect_sdk"](None))
+            if output is not None:
+                link26.publish(dest, output, geom, receipts)
         finally:
             for log in (dest / "logs").glob("*.log"):
                 (lab / ("audit-" + log.name)).write_bytes(log.read_bytes())

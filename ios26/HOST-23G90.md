@@ -27,6 +27,15 @@
 - **无线**。按 [Ath12k 的 WCN7850 监管数据查找规则](https://lists.ubuntu.com/archives/kernel-team/2025-February/157032.html)，校验整包和 24,310 字节的 bus=pci 记录。K80 的 stage_wifi 构建了 128 个对象，包含其原版未启用的无线诊断标记。无线硬件型号、校准和射频功能尚未验证。
 - **根卷**。HFS 和根设备驱动使用真实消费代码，绑定前的卷标识、摘要和认证数据仅有外部声明，真实链接缺少它们会失败。已有 VerifiedRoot 组件的 9 组主机回归测试通过，未认证任何 23G90 实际根卷。
 
+## 第三轮核查根卷认证链
+
+本轮只验证本机工程自建 HFSX 卷的 VerifiedRoot 接口，未改变 Apple Image4 签名、原始信任缓存或卷认证要求。实验在独立临时目录内完成，测试材料与凭据在结束时移除。没有使用其他版本的根卷。
+
+1. 对照 [K80 的主机构建脚本](https://github.com/kerrinz/UniXNU-zorn/blob/87a1a2733979c9b20c8dbabdcabd13239a2070b4/scripts/build-zorn-ios26-kernel.py#L1149-L1204) 和 [VerifiedRoot 的成套生成器](https://github.com/UniXNU/VerifiedRoot/blob/974f043d0c71ba2e60331483a41c6c6d35274ee3/tools/manifest.py)。对同一份 16 MiB 非启动测试数据的 64 KiB 分组读取表，开发脚本生成的 544 字节清单及 398 字节公钥材料被原始 C 消费者拒绝。成套生成器输出的清单为 608 字节，公钥为 395 字节，实际通过验证。清单大小随读取表大小而变。这是主机接口差异，不能据此认定 K80 曾使用该开发路径成功开机，也不能将其归因为此前 iOS 27 的 Image4 panic。
+2. 新增本地卷签名入口，使用项目所有者本地密钥对和明确的版本代数，仅接受完成主机复挂载、PID 1 和卷摘要核验的真实 23G90 根卷。认证时要求独立可信公钥。没有生成正式密钥或替用户设置信任来源。不要把私钥提供给聊天或提交到仓库。
+3. 主机同时运行 OpenSSL 版 VerifiedRoot 及 K80 原版 Mbed TLS 消费者。截断清单、过低代数、错误 UUID、错误表长度、改变表内容和错误公钥都被拒绝。在隔离目录中成功编译 17 个测试对象并回读了清单、公钥及读取表，结果仅用于接口验证。正式版的 10 个根卷关联符号仍需绑定实际卷。
+4. 真实生成的板级 C++ 头文件现以 K80 的解析器可读取的形式声明 ImageSha256。测试额外检查设备树与最终头文件一致，并编译执行 HFSX 主头、卷标、窗口边界正反例。正式链接保留四个已签名组件的身份记录，并检查内核架构、未定义符号和加载器元数据。未生成内核时不会发布 linked 目录。
+
 ## 剩余 16 个链接符号
 
 | 来源 | 数量 | 缺失原因 |
@@ -54,11 +63,14 @@ export HOST_BISON=/opt/homebrew/opt/bison/bin/bison
 export CLANG_BIN="$HOME/Library/Android/sdk/ndk/android-ndk-r29/toolchains/llvm/prebuilt/darwin-x86_64/bin/"
 entry=references/Z60U-26.6.2/ios26/host26.py
 python3 -B "$entry" test
+python3 -B "$entry" test-policy
 python3 -B "$entry" link-audit
 ```
 
 `test` 复验已构建的主机组件。`link-audit` 调用原版链接器并保留错误状态，当前预期非零。它在临时目录中链接，不生成发布包。各构建子命令见 `--help`。`firmware`、`common` 要求相应构建目录为空，重建时使用独立的 `--lab` 和 `--output`。在现有缓存上，`audio` 使用与锁定的 UniXNU 相邻的 K80 克隆，`metal` 使用已编译的 Mesa 和本地 nightly，`board` 会保留原始 SQE 检查。只有具备授权的同版本可挂载输入后才使用 `root --volumes 目录`。这一步仅在主机生成根卷和绑定资料。
 
-有真实根卷后，`verify-root --receipt <签名回执> --trusted-key <独立可信公钥>` 使用已有签名资料检查整卷 64 KiB 分组及原有 VerifiedRoot 验证器，再生成内核用的对应数据。此分支不会为没有真实卷的构建填入临时公钥、空表或借用 K80 根卷摘要。该生产步骤尚未以真实卷执行。通过后必须重编 board 并重新链接。GPU 原始固件输入目录为实验目录下的 firmware/gpu，Iris 为 firmware/iris/vpu33_4v.mbn，均保留原校验。
+主机组件通过检查后仍需可挂载输入。停在 `root` 时不会尝试生成测试卷用于启动。`test-policy` 仅在临时目录运行接口回归。正式构建需要使用本机所有者的签名流程或已有签名回执。
+
+有真实根卷后，`verify-root --receipt <签名回执> --trusted-key <独立可信公钥>` 使用已有签名资料检查整卷 64 KiB 分组及原有 VerifiedRoot 验证器，再生成内核用的对应数据。此分支不会为没有真实卷的构建填入临时公钥、空表或借用 K80 根卷摘要。该生产步骤尚未以真实卷执行。通过后必须重编 board 并使用 link 正式链接。link-audit 只做隔离检查，不会保留可发布内核。GPU 原始固件输入目录为实验目录下的 firmware/gpu，Iris 为 firmware/iris/vpu33_4v.mbn，均保留原校验。
 
 K80 衍生源码许可见 [LICENSE.k80](LICENSE.k80)。主机产物只保存在本地。

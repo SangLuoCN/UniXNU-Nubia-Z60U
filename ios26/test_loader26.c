@@ -55,10 +55,9 @@ static UINT8 *read_input(const char *name, UINTN *length) {
     *length=n;
     return data;
 }
-/* Exercise only the actual 23G90 ADT and original trust module parsers.
- * There is no assembled kernel here. */
+/* The release case also checks the exact kernel bytes. */
 int main(int argc,char **argv) {
-    if(argc!=3) return 64;
+    if(argc!=3 && argc!=4) return 64;
     UINTN len,sz,o=0,rd=SIZE_MAX,t=SIZE_MAX,b=SIZE_MAX,s=SIZE_MAX,e=SIZE_MAX,a=SIZE_MAX,c=SIZE_MAX;
     UINT8 *adt=read_input(argv[1],&len), *tc=read_input(argv[2],&sz);
     UINT64 w=0;
@@ -67,7 +66,16 @@ int main(int argc,char **argv) {
        o!=len || b==SIZE_MAX || s==SIZE_MAX || e==SIZE_MAX || w!=(8ULL<<30) ||
        packed || rd!=SIZE_MAX || c!=SIZE_MAX) return 2;
     if(t==SIZE_MAX || t+16>len || !IsZeroBuffer(adt+t,16) || !ValidTrustCaches(tc,sz)) return 3;
+    if(argc==4) {
+        KERNEL k={0};
+        UINTN n=0;
+        UINT8 *kernel=read_input(argv[3],&n);
+        if(ParseKernel(kernel,n,&k)!=EFI_SUCCESS || k.End<=k.Base ||
+           k.End-k.Base+len+sz+(5<<14)>w) return 4;
+        printf("PASS DarwinBoot26 kernel, %zu segments, requested memory %llu bytes\n",k.Count,(unsigned long long)w);
+        free(kernel);
+    }
     free(tc); free(adt);
-    puts("PASS DarwinBoot26 ADT + original TrustCache parsers only");
+    puts("PASS DarwinBoot26 ADT and TrustCache parsers");
     return 0;
 }

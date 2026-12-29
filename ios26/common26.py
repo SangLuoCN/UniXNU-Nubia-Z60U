@@ -245,6 +245,7 @@ def link_audit(ref, lab, *, output=None, snapshots=None):
 
             for name in ["ZornVerifiedRootTable26.o", "ZornVerifiedRootPolicyBytes26.o"]:
                 shutil.copyfile(binding / name, dest / "verified-root-policy" / name)
+        link26.configure_linker(k["stage_link"])
         try:
             k["stage_link"](dest, k["detect_sdk"](None))
             if output is not None:

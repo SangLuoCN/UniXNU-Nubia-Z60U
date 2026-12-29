@@ -2,9 +2,43 @@
 
 本分支 `nx721j/ios26.6.2-k80` 基于原设备仓库 `679eb42`，使用 [K80 main 87a1a27 的 23G90 指南](https://github.com/kerrinz/UniXNU-zorn/blob/87a1a2733979c9b20c8dbabdcabd13239a2070b4/docs/ios26-from-scratch-guide.md) 和同一提交的构建脚本。原有 `build.py`、`diagnostic.py`、旧交接文档属于历史实验。当前入口为 [host26.py](host26.py)。本分支仅做主机构建，没有连接手机。
 
-**当前不具备实机测试条件。** 未生成完整的启动镜像、已链接的 NX721J 内核、已绑定的设备树、HFSX 根卷或配套的根卷认证文件。旧版 24A446 不能替代本版的根卷。请勿将任何单件写入分区。
+## 本次构建结果
 
-## 主机已验证的范围
+NX721J 的 23G90 已生成 32 GiB HFSX 根卷、项目签名清单、读取表、绑定的设备树、内核和 Android v4 `boot.img`。输出目录为工作区中的 `Z60U-output/NX721J-iOS26.6.2`。请先看 `checks/status.json`、`checks/root-audit.json` 和 `boot/verified.json`。本次只在 Mac 上验证，没有连接手机、修改分区或预置恢复。主机结果无法证明 Image4 初始化、真实根卷挂载或进入桌面。
+
+### 与 K80 源码和实机记录的对应关系
+
+- [prepare-zorn-ios26-install.py](https://github.com/kerrinz/UniXNU-zorn/blob/87a1a2733979c9b20c8dbabdcabd13239a2070b4/scripts/prepare-zorn-ios26-install.py#L419-L484) 提供卷布局、PID 1 和 Data 模板逻辑。[mac_root.py](mac_root.py) 以 `OS` 为根，通过原有符号链接将 `SystemOS` 和 `AppOS` 合入 `/private/preboot/Cryptexes/{OS,App}`。原版 launchd 保存在 `/sbin/launchd.ios`。`/sbin/launchd` 与 `/redwood/sbin/init` 使用同一份本地签名的 PID 1，`/redwood/etc/rc` 转交给原版 launchd。
+- K80 [首次启动记录](https://github.com/kerrinz/UniXNU-zorn/blob/87a1a2733979c9b20c8dbabdcabd13239a2070b4/docs/evidence/k80-ios26-pid1-first-boot-23g90.json) 证实了那次试验的根卷挂载和 PID 1 激活，其桌面验证字段为 false。[后续 Data 目录修复记录](https://github.com/kerrinz/UniXNU-zorn/blob/87a1a2733979c9b20c8dbabdcabd13239a2070b4/docs/evidence/k80-ios26-resume-launchd-cache-23g90.json) 指出缺少 containers 及其 Data 父目录。本次 [audit26.py](audit26.py) 按实际读取顺序核对全部 12,870 个目标，检查父目录、重名、两份模板资源及原版签名。
+- [pid26.py](pid26.py) 处理本机两个差异。以 `/sbin/launchd` 进入时依然必须定位到 `/redwood/etc`。实际模板 1,280,354 字节超过 1 MiB，固定缓冲区扩到 2 MiB，继续要求读到完整 EOF。保留持久 Data 准备失败时停止启动的行为。
+- [rootcopy26.py](rootcopy26.py) 逐文件回读三个源卷。OS 顶层 `.file` 为模式 000 的零字节文件，已严格复核并还原。[hfsmeta26.py](hfsmeta26.py) 用开启属主支持的只读源卷校准属主。HFSX 硬链接只在实际 inode 上恢复属主。最初的暂存卷曾出现硬链接链表损坏，在本地工作副本上用 macOS 文件系统工具修复后，重新做了只读文件系统检查、目录比对、三卷完整内容回读，再执行签名。29 个受限目录在开启属主时无法枚举，仅两项使用父目录属主，路径见 `checks/root-audit.json`。内容检查另用只读挂载完成。
+- [owner26.py](owner26.py) 使用锁定的 VerifiedRoot 生成器和本地工程专用 RSA-3072 密钥，最低代次为 1。对 32 GiB 根卷逐个计算 64 KiB 组的 SHA-256，生成 16 MiB 读取表。签名清单绑定表、UUID 和代次。OpenSSL 和 K80 使用的 Mbed TLS 验证通过。只导出公钥。此认证覆盖项目根卷，Apple Image4 运行状态需另行验证。
+- [build-zorn-ios26-kernel.py](https://github.com/kerrinz/UniXNU-zorn/blob/87a1a2733979c9b20c8dbabdcabd13239a2070b4/scripts/build-zorn-ios26-kernel.py#L1554-L1741) 负责最终链接。重编 162 个板级单元，根卷验证组从 15 个库对象增加到 17 个对象。共 1,497 个文件列表输入和 93 个直接输入。显式保留 `__DATA,__bss` 的 16 KiB 对齐并调整空的 `__PRELINK_TEXT` 顺序，检查内核基址、入口和启动栈地址。原先 10 项缺失的逐项验证见 `checks/status.json` 中的 `resolved_root_inputs`。
+- [package26.py](package26.py) 使用 K80 校验器、NX721J 固件内嵌的 UniXNU 和 DarwinBoot26，以及 192 MiB FAT32。保留原始 3,584 条静态模块记录，另列 5 个本机构建组件的签名标识。保留启动缓存签名验证。已用实际加载器的解析代码检查从 boot.img 解包得到的 Mach-O、ADT 与 TrustCache，以及损坏输入。
+- 已沿用 NX721J 的 UFS 驱动、存储窗口和写入边界。`native-ufs-probe=2` 是嵌入载荷检查项。内核另有持久 Data 写入配置，受原有边界及恢复条件约束。该候选包要求预置恢复，试运行配置为 300 秒。历史 GPT 快照只用于主机布局验证。手机端当前布局、恢复机制、根卷及 Data 准备、8 GiB 连续内存、PAS、显示及 Goodix SPI 均未做实机确认。请勿单独试引导或刷写。
+
+### 主机复验
+
+以下命令在已有缓存的 Mac 工作区根目录运行。`audit-root` 以只读方式重新挂载镜像，`audit-release` 以单独保存的公钥核对整卷、生成物和从最终包回读的字节。不要将同一交付目录里的公钥当作独立信任来源。
+
+```sh
+export PATH="$PWD/.local-build/venv/bin:$PWD/.local-build/mtools-4.0.49:/opt/homebrew/opt/openssl@3/bin:/opt/homebrew/opt/bison/bin:/opt/homebrew/opt/llvm/bin:$PATH"
+export HOST_BISON=/opt/homebrew/opt/bison/bin/bison
+export CLANG_BIN="$HOME/Library/Android/sdk/ndk/android-ndk-r29/toolchains/llvm/prebuilt/darwin-x86_64/bin/"
+entry=references/Z60U-26.6.2/ios26/host26.py
+anchor="$PWD/.local-build/nx26/owner-nx721j-23g90/owner-public.bin"
+(cd Z60U-output/NX721J-iOS26.6.2 && shasum -a 256 -c SHA256SUMS)
+python3 -B "$entry" audit-root
+python3 -B "$entry" audit-release --trusted-key "$anchor"
+```
+
+复验会刷新检查报告。新构建须使用独立的工作副本。已有锁定的编译环境和三卷时，本次顺序为 `install`、`root`、`audit-root`、`sign-root`、`verify-root`、`board`、`test`、`link`、`package`、`audit-release`。签名阶段要求明确指定本地所有者密钥对和代次，验证阶段要求签名回执和独立可信公钥。发布后只读保管根卷。更改根卷内容会改变身份，须重新生成配套认证材料及启动包。
+
+## 前四轮历史记录
+
+下文保留之前各阶段的依赖、失败记录和固件对照。其中的未完成状态仅对应当时的构建，本轮结果见上文。
+
+#### 第一轮主机验证
 
 | 部分 | 结果 |
 | --- | --- |
@@ -19,7 +53,7 @@
 | 其他编译 | 16 个存储对象、15 个验证库对象、18 个音频及关联对象、20 个视频对象、128 个无线相关对象。Mesa IR3 488 步完成，NativeMetal 使用 nightly-2026-11-03 构建，插件签名复验通过。 |
 | 链接 | 对照 167 个参考单元，排除 4 个 FT3683 专用单元和 1 个红米日志启动单元，选入的 162 个板级单元全部通过。1,588 个输入参与链接，仍有 10 个根卷关联符号未解析。六个嵌入数据对象按内核 ABI 重新汇编，逐字节核对除 CPU 子类型外的内容，原来的 ABI 警告全部消失。 |
 
-## 第二轮已落地的改动
+### 第二轮已落地的改动
 
 - **平台启动**。链接器明确排除了 XNU 自带的同名试验对象，使用 K80 板级第 1302 号对象。该单元曾要求根节点包含 xiaomi,zorn，且 /chosen 中提供 psci-method。原 NX721J 只在 /psci 写了 method。现按 zte,nx721j 与 qcom,sm8650 核对，两个节点的 PSCI 方法须一致。用真实的元数据判断代码复现旧版拒绝和新版通过。看门狗、恢复准备和签名根卷等后续条件没有在手机上执行。
 - **显示与存储**。移除旧平台记录工作线程的调度。进入根卷挂接前，检查是否准备好恢复以及固件交接的 1116 × 2480、32 位、4464 字节行距，避免向 K80 专用 DSI 面板发送亮度设置。当前未验证运行时显存、刷新或手机上的看门狗是否可用。
@@ -27,7 +61,7 @@
 - **无线**。按 [Ath12k 的 WCN7850 监管数据查找规则](https://lists.ubuntu.com/archives/kernel-team/2025-February/157032.html)，校验整包和 24,310 字节的 bus=pci 记录。K80 的 stage_wifi 构建了 128 个对象，包含其原版未启用的无线诊断标记。无线硬件型号、校准和射频功能尚未验证。
 - **根卷**。HFS 和根设备驱动使用真实消费代码，绑定前的卷标识、摘要和认证数据仅有外部声明，真实链接缺少它们会失败。已有 VerifiedRoot 组件的 9 组主机回归测试通过，未认证任何 23G90 实际根卷。
 
-## 第三轮核查根卷认证链
+### 第三轮核查根卷认证链
 
 本轮只验证本机工程自建 HFSX 卷的 VerifiedRoot 接口，未改变 Apple Image4 签名、原始信任缓存或卷认证要求。实验在独立临时目录内完成，测试材料与凭据在结束时移除。没有使用其他版本的根卷。
 
@@ -36,7 +70,7 @@
 3. 主机同时运行 OpenSSL 版 VerifiedRoot 及 K80 原版 Mbed TLS 消费者。截断清单、过低代数、错误 UUID、错误表长度、改变表内容和错误公钥都被拒绝。在隔离目录中成功编译 17 个测试对象并回读了清单、公钥及读取表，结果仅用于接口验证。正式版的 10 个根卷关联符号仍需绑定实际卷。
 4. 真实生成的板级 C++ 头文件现以 K80 的解析器可读取的形式声明 ImageSha256。测试额外检查设备树与最终头文件一致，并编译执行 HFSX 主头、卷标、窗口边界正反例。正式链接保留四个已签名组件的身份记录，并检查内核架构、未定义符号和加载器元数据。未生成内核时不会发布 linked 目录。
 
-## 第四轮使用 NX721J 固件
+### 第四轮使用 NX721J 固件
 
 本轮新增 [线刷包提取器](oem26.py)、[固件输入清单](nx721j-firmware.json)、[设备树硬件检查](media_dt26.py) 和 [设备固件构建适配](target_assets26.py)。二进制文件只保存在本地工作区。对照依据为 K80 的 [GPU 指纹](https://github.com/kerrinz/UniXNU-zorn/blob/87a1a2733979c9b20c8dbabdcabd13239a2070b4/native/gpu-owned/firmware-pins.json)、[GPU 取证记录](https://github.com/kerrinz/UniXNU-zorn/blob/87a1a2733979c9b20c8dbabdcabd13239a2070b4/docs/evidence/gpu-stock-provenance-2026-10-30.json) 与 [Iris 编译脚本](https://github.com/kerrinz/UniXNU-zorn/blob/87a1a2733979c9b20c8dbabdcabd13239a2070b4/scripts/build-qcom-iris.py)。K80 参考包为 OS3.0.308.0.WOKCNXM。对照依据是源仓库锁定的字节数、SHA-256 及加载逻辑，没有取得 K80 的全部原始二进制。
 
@@ -54,18 +88,7 @@
 - 基础 DTB 序号 2 给出 Adreno750v2，芯片号 0x43051401，ZAP 区 0x9b09a000 长 8 KiB，视频区 0x9bb00000 长 8 MiB。新增 GPU、GMU 和 SCM 节点。基础树只声明 qcom,scm，K80 部分消费代码还检查 qcom,scm-v1.1，未放宽版本检查。标准 fdtoverlay 合并基础树 2 与覆盖树 16 返回 FDT_ERR_BADVALUE，以上核对采用分别读取，两者不代表实机最终设备树。
 - 固件入口已通过编译和主机结构检查，设备端 PAS 认证、时钟和资源占用、视频解码、GPU 渲染及触控均未实机验证。Iris 的 20 个对象和板级 162 个对象通过不代表系统已经启动。
 
-## 剩余 10 个链接符号
-
-根卷的整卷摘要与 HFS 卷标识缺两项。签名读取清单、公钥、卷 UUID、代数、表及相关尺寸和摘要缺八项。链接器没有再报告 GPU 和 Iris 缺失符号。当前无法生成可用内核或 boot.img。
-
-## 阻断与下一次构建
-
-1. 还需要同一构建的可挂载 `094-95416-090.dmg` 和 `094-97238-092.dmg`。对两份 IPSW 原始归档执行主机格式识别均失败。合成前检查 OS 的 SystemVersion.plist，按 K80 布局组装 32 GiB HFSX，再校验保存的原版 launchd、文件系统、卷 UUID、卷摘要和窗口。认证策略及最终 ADT 必须绑定这一份实际根卷。
-2. 早期试用的公开 [linux-firmware 的 SM8650 版本](https://kernel.googlesource.com/pub/scm/linux/kernel/git/iwlwifi/linux-firmware/+/1304566db9cc447ec4192f50e7d4053426b0c295) 中 GMU、AQE 与 K80 匹配。SQE 为 85,364 字节，K80 要求 85,300 字节。ZAP 摘要也不同。Iris 的公开 vpu33_p4_s7.mbn 未通过 vpu33_4v.mbn 校验。无线监管数据库已从原始 WCN7850 board-2.bin 的唯一 PCI 记录读取，未更改监管内容。参考设备上的校验结果不能证明 Z60U 的硬件兼容性。
-3. K80 触控是 FT3683，NX721J 为 Goodix Berlin 9916R，屏幕为 BF068_RM692H0，1116 × 2480。板级适配仍需完成触控、显示和服务注册。参考图形对象仅供主机验证。不要启用 K80 的恢复或记录开关。
-4. 补齐依赖后要重新编译板级单元和根卷验证策略，完成严格链接、配套信任缓存、ADT 和载荷检查，核对 NX721J 的嵌入容量。当前无完整打包结果，实机能否进入系统尚未验证。
-
-## 复现本次设备固件构建
+### 当时的设备固件构建命令
 
 从工作区根目录运行。下方命令使用当前 Mac 已准备的工具与缓存，提取路径是用户提供的本地文件夹。源文件保持只读。提取脚本拒绝与所锁定包版本不匹配的输入。AVB 检验和 EROFS 解包不需要连接设备。
 
@@ -81,25 +104,5 @@ python3 -B "$code/host26.py" oem-xnu
 python3 -B "$code/host26.py" iris
 python3 -B "$code/host26.py" board
 ```
-
-## 在现有 Mac 工作区复验
-
-工作目录包含 `references`、`inputs`、`.local-build` 和 `Z60U-output`。从该目录运行以下命令。依赖保存在本机，独立克隆设备分支不会包含 Apple 输入、历史 GPT、预备的 EDK 工程或本地工具链。
-
-```sh
-export PATH="$PWD/.local-build/venv/bin:$PWD/.local-build/mtools-4.0.49:/opt/homebrew/opt/bison/bin:/opt/homebrew/opt/llvm/bin:$PATH"
-export HOST_BISON=/opt/homebrew/opt/bison/bin/bison
-export CLANG_BIN="$HOME/Library/Android/sdk/ndk/android-ndk-r29/toolchains/llvm/prebuilt/darwin-x86_64/bin/"
-entry=references/Z60U-26.6.2/ios26/host26.py
-python3 -B "$entry" test
-python3 -B "$entry" test-policy
-python3 -B "$entry" link-audit
-```
-
-`test` 复验已构建的主机组件。`link-audit` 调用原版链接器并保留错误状态，当前预期非零。它在临时目录中链接，不生成发布包。各构建子命令见 `--help`。`firmware`、`common` 要求相应构建目录为空，重建时使用独立的 `--lab` 和 `--output`。在现有缓存上，`audio` 使用与锁定的 UniXNU 相邻的 K80 克隆，`metal` 使用已编译的 Mesa 和本地 nightly，`board` 会保留原始 SQE 检查。只有具备授权的同版本可挂载输入后才使用 `root --volumes 目录`。这一步仅在主机生成根卷和绑定资料。
-
-主机组件通过检查后仍需可挂载输入。停在 `root` 时不会尝试生成测试卷用于启动。`test-policy` 仅在临时目录运行接口回归。正式构建需要使用本机所有者的签名流程或已有签名回执。
-
-有真实根卷后，`verify-root --receipt <签名回执> --trusted-key <独立可信公钥>` 使用已有签名资料检查整卷 64 KiB 分组及原有 VerifiedRoot 验证器，再生成内核用的对应数据。此分支不会为没有真实卷的构建填入临时公钥、空表或借用 K80 根卷摘要。该生产步骤尚未以真实卷执行。通过后必须重编 board 并使用 link 正式链接。link-audit 只做隔离检查，不会保留可发布内核。GPU 原始固件输入目录为实验目录下的 firmware/gpu，Iris 为 firmware/iris/vpu33_4v.mbn，均保留原校验。
 
 K80 衍生源码许可见 [LICENSE.k80](LICENSE.k80)。主机产物只保存在本地。

@@ -58,6 +58,8 @@ def collect(lab, out):
     import re
     import shutil
 
+    require(not (out / "linked").exists() and not (out / "boot").exists(),
+            "Complete build present. Use host26.py audit-release to refresh status.")
     kernel = lab / "kernel"
     dest = out / "reference-only"
     dest.mkdir(exist_ok=True)

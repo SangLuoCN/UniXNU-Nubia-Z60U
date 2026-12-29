@@ -255,6 +255,9 @@ def main():
             "wifi",
             "iris",
             "link-audit",
+            "package",
+            "audit-root",
+            "audit-release",
             "link",
             "verify-root",
             "sign-root",
@@ -268,6 +271,11 @@ def main():
     p.add_argument("--output", type=Path)
     p.add_argument("--ipsw", type=Path, default=Path.home() / "Downloads" / inputs.NAME)
     p.add_argument("--volumes", type=Path)
+    p.add_argument(
+        "--resume-os",
+        type=Path,
+        help="Resume a completed local OS copy with only a missing zero-length .file",
+    )
     p.add_argument("--owner-key", type=Path, help="Path to the local project signing key")
     p.add_argument("--owner-public", type=Path, help="Independent project public key (PEM)")
     p.add_argument("--generation", type=int)
@@ -309,7 +317,9 @@ def main():
         )["upstreams"]
         sources.fetch(cache, pins, ("hakios",))
         fw.require(not (cache / "hakios-reference").exists(), "Unexpected PID 1 source override")
-        install["stage_build_pid1"](cache, out, None)
+        import pid26
+
+        pid26.build(install, cache, out)
         data_seed.build(install, out)
     elif a.stage == "common":
         common26.common(ref, core, cache, lab / "kernel")
@@ -381,6 +391,18 @@ def main():
         import wifi26
 
         wifi26.supplicant(ref, lab)
+    elif a.stage == "audit-root":
+        import audit26
+
+        audit26.inspect_root(lab, out)
+    elif a.stage == "audit-release":
+        import release26
+
+        release26.run(ref, lab, uefi, out, snapshots, a.trusted_key)
+    elif a.stage == "package":
+        import package26
+
+        package26.build(ref, lab, uefi, out, snapshots)
     elif a.stage == "link":
         common26.link_audit(ref, lab, output=out, snapshots=snapshots)
     elif a.stage == "link-audit":
@@ -402,7 +424,7 @@ def main():
         appvol = lab / "ipsw-volumes" / app["member"]
         fw.require(fw.sha(appvol) == app["sha256"], "AppOS checksum")
         verify_host(ref, lab, out, snapshots, uefi)
-        md = mac_root.compose(install, out, osvol, sysvol, appvol, out / "pid1/init")
+        md = mac_root.compose(install, out, osvol, sysvol, appvol, out / "pid1/init", a.resume_os)
         tree26.bind(ref, snapshots, Path(md["root_image"]), lab / "bound-root")
 
 

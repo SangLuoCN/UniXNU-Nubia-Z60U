@@ -204,7 +204,9 @@ def write_python_fat(stage: Path, image: Path, label: str, size_mib: int) -> Non
         os.replace(candidate, image)
 
 
-def write_fat_volume(stage: Path, image: Path, label: str, size_mib: int) -> None:
+def write_fat_volume(stage: Path, image: Path, label: str, size_mib: int, *, edk2: bool = False) -> None:
+    if edk2 and (label != "NX721J" or size_mib != 192 or use_python_fat()):
+        fail("23G90 requires the NX721J 192 MiB mtools profile")
     if use_python_fat():
         write_python_fat(stage, image, label, size_mib)
         return
@@ -217,11 +219,28 @@ def write_fat_volume(stage: Path, image: Path, label: str, size_mib: int) -> Non
     env = dict(os.environ, MTOOLS_SKIP_CHECK="1", TZ="UTC")
     sectors = size_mib * 2048
     run_tool(
-        [mformat, "-C", "-F", "-T", str(sectors), "-v", label, "-N", "4e583732", "-i", str(image), "::"],
+        [mformat, "-C", "-F", *(["-c", "1"] if edk2 else []), "-T", str(sectors), "-v", label, "-N", "4e583732", "-i", str(image), "::"],
         env,
     )
     for entry in sorted(stage.iterdir(), key=lambda item: item.name):
         run_tool([mcopy, "-i", str(image), "-s", "-Q", "-m", str(entry), "::/"], env)
+
+    if edk2:
+        # A FAT superfloppy has no partition entries. Clear mtools' synthetic
+        # MBR on the newly created host file, including its backup BPB.
+        with image.open("r+b") as disk:
+            primary = disk.read(512)
+            backup = struct.unpack_from("<H", primary, 50)[0]
+            reserved = struct.unpack_from("<H", primary, 14)[0]
+            if primary[11:14] != bytes((0,2,1)) or not 0 < backup < reserved:
+                fail("Invalid 23G90 FAT32 geometry")
+            for offset in (0, backup * 512):
+                disk.seek(offset)
+                bpb = disk.read(512)
+                if bpb[:90] != primary[:90] or bpb[510:] != b"\x55\xaa":
+                    fail("Backup BPB or FAT32 marker differs")
+                disk.seek(offset+446)
+                disk.write(bytes(64))
 
 
 def stage_payload(args: argparse.Namespace, kernel: Path, adt: Path,
@@ -284,6 +303,7 @@ def build_menu_probe(output: Path, size_mib: int) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--edk2-23g90", action="store_true",help="Use the NX721J 23G90 embedded FAT32 layout")
     parser.add_argument("--menu-only", action="store_true",
                         help="only display NX721J FAT OK, then return to firmware")
     parser.add_argument("--kernel", type=Path,
@@ -343,7 +363,7 @@ def main() -> int:
         content_bytes = sum(path.stat().st_size for path in stage.rglob("*") if path.is_file())
         if content_bytes > args.size_mib * 1024 * 1024 * 0.95:
             fail(f"payload files use {content_bytes} bytes; increase --size-mib")
-        write_fat_volume(stage, output, args.volume_label, args.size_mib)
+        write_fat_volume(stage, output, args.volume_label, args.size_mib, edk2=args.edk2_23g90)
 
     report_data = {
         "target": "ZTE Nubia Z60 Ultra NX721J",

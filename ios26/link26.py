@@ -101,6 +101,7 @@ def publish(dest, out, geom, receipts):
         and check["pac_keys_section"],
         "Invalid kernel metadata",
     )
+    require(check["base"] == "0xfffffff006000000", "Unexpected DarwinBoot26 virtual base")
     require(meta["trust_cdhashes"] == receipts, "Code identity mismatch at link")
     target = out / "linked"
     require(not target.exists(), "Linked directory already exists")
@@ -119,3 +120,48 @@ def publish(dest, out, geom, receipts):
         )
         (ready / "build-manifest.json").write_text(json.dumps(meta, indent=2) + "\n")
         ready.rename(target)
+
+
+def configure_linker(stage):
+    """Keep the native section alignment and make the final segment order explicit."""
+    original = stage.__globals__["run"]
+    bss = "-Wl,-sectalign,__DATA,__bss,0x1000"
+    order = "-Wl,-segment_order,"
+    trailer = [
+        "__PRELINK_TEXT",
+        "__PRELINK_INFO",
+        "__PLK_TEXT_EXEC",
+        "__PRELINK_DATA",
+        "__PLK_DATA_CONST",
+        "__PLK_LLVM_COV",
+        "__PLK_LINKEDIT",
+        "__LINKINFO",
+    ]
+
+    def run(cmd, **kwargs):
+        if "-Wl,-kernel" in cmd:
+            cmd = list(cmd)
+            require(cmd.count(bss) == 1, "Unexpected BSS setting")
+            cmd[cmd.index(bss)] = "-Wl,-sectalign,__DATA,__bss,0x4000"
+            (i,) = [n for n, c in enumerate(cmd) if c.startswith(order)]
+            old = cmd[i][len(order) :].split(":")
+            require(
+                old.count("__LINKEDIT") == 1 and set(trailer).isdisjoint(old),
+                "Check reference link order",
+            )
+            # __PRELINK_TEXT is an explicitly fixed, empty, low VA placeholder.
+            # No live segment should inherit its low address via -segment_order.
+            trailer_order = trailer[1:] + [trailer[0]]
+            old.remove("__LINKEDIT")  # ld places it last automatically
+            cmd[i] = order + ":".join(old + trailer_order)
+            print(
+                "NX721J linker layout",
+                cmd[i],
+                cmd[cmd.index("-Wl,-sectalign,__DATA,__bss,0x4000")],
+                flush=True,
+            )
+            log = kwargs["log"]
+            (log.parent / "effective-link.json").write_text(json.dumps(cmd, indent=2) + "\n")
+        return original(cmd, **kwargs)
+
+    stage.__globals__["run"] = run

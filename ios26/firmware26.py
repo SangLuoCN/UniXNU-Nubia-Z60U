@@ -32,6 +32,50 @@ def revision(path):
     return subprocess.check_output(["git", "-C", path, "rev-parse", "HEAD"], text=True).strip()
 
 
+def stage_high_ram(workspace):
+    """Patch the disposable Stage 1 copy only, keeping the board repository pinned."""
+    directory = workspace / "Platforms/ZTE/nx721jPkg/Drivers/Nx721jBootMemoryDxe"
+    driver = directory / "Nx721jEmbeddedDxe.c"
+    inf = driver.with_suffix(".inf")
+    changes = [
+        (inf, "  Nx721jEmbeddedDxe.c", "  Nx721jEmbeddedDxe.c\n  NxHighRam26.c"),
+        (
+            inf,
+            "  SiliciumPkg/SiliciumPkg.dec",
+            "  SiliciumPkg/SiliciumPkg.dec\n  UefiCpuPkg/UefiCpuPkg.dec",
+        ),
+        (
+            inf,
+            "[LibraryClasses]",
+            "[LibraryClasses]\n  ArmMmuLib\n  DxeServicesTableLib\n  FdtLib\n  HobLib",
+        ),
+        (inf, "[Protocols]", "[Guids]\n  gSiliciumEntryArgHobGuid  ## CONSUMES\n\n[Protocols]"),
+        (
+            driver,
+            '#include "Nx721jRamdisk.h"',
+            """#include "Nx721jRamdisk.h"
+
+EFI_STATUS NxRegisterHighRam (UINT64 FatAddress, UINT64 FatSize, UINTN *Stage);""",
+        ),
+        (driver, "HorizontalResolution < 512", "HorizontalResolution < 728"),
+        (
+            driver,
+            "  Status = Nx721jInstallDisk",
+            """  Status = NxRegisterHighRam (Box.Address, Box.Size, &Stage);
+  if (EFI_ERROR (Status)) {
+    Report (Stage, Status);
+    return Status;
+  }
+  Status = Nx721jInstallDisk""",
+        ),
+    ]
+    for path, old, new in changes:
+        text = path.read_text()
+        require(text.count(old) == 1, "Unexpected Stage 1 source: " + old)
+        path.write_text(text.replace(old, new))
+    shutil.copyfile(HERE / "NxHighRam26.c", directory / "NxHighRam26.c")
+
+
 def firmware(out, ref, uefi, core):
     require(revision(uefi) == UEFI_PIN and revision(core) == CORE_PIN, "Wrong board/core revisions")
     require(
@@ -57,6 +101,7 @@ def firmware(out, ref, uefi, core):
         src = uefi / name
         require(src.is_dir() and not src.is_symlink(), "Need a prepared UEFI checkout: " + name)
         call("cp", "-cR", src, workspace / name)
+    stage_high_ram(workspace)
     staged = out / "core"
     shutil.copytree(core / "package", staged / "package")
     shutil.copytree(

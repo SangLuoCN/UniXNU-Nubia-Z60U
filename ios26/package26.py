@@ -106,7 +106,7 @@ def verify_link(lab, out, g, cd):
     return info
 
 
-def check_boot(ref, lab, uefi, out, folder, g, cd, tmp):
+def check_boot(ref, lab, uefi, out, folder, g, cd, tmp, *, firmware=None):
     k = runpy.run_path(str(ref / "scripts/package-zorn-ios26-boot.py"))
     nx = runpy.run_path(str(uefi / "scripts/nx721j_embedded.py"))
     boot = folder / "boot.img"
@@ -117,7 +117,7 @@ def check_boot(ref, lab, uefi, out, folder, g, cd, tmp):
     require(image[:8] == header[:8] and image[12:4096] == header[12:], "Unexpected Android header")
     compressed = struct.unpack_from("<I", image, 8)[0]
     blob = zlib.decompress(image[4096 : 4096 + compressed], 31)
-    fd = (out / "firmware/SILICIUM_UEFI.fd").read_bytes()
+    fd = ((firmware or out / "firmware") / "SILICIUM_UEFI.fd").read_bytes()
     require(
         blob[4096 : 4096 + len(fd)] == fd and report["appended_dtb_sha256"] is None,
         "Embedded FD mismatch",

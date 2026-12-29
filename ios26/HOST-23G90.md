@@ -2,7 +2,11 @@
 
 本分支 `nx721j/ios26.6.2-k80` 基于原设备仓库 `679eb42`，使用 [K80 main 87a1a27 的 23G90 指南](https://github.com/kerrinz/UniXNU-zorn/blob/87a1a2733979c9b20c8dbabdcabd13239a2070b4/docs/ios26-from-scratch-guide.md) 和同一提交的构建脚本。原有 `build.py`、`diagnostic.py`、旧交接文档属于历史实验。当前入口为 [host26.py](host26.py)。本分支仅做主机构建，没有连接手机。
 
-## 本次构建结果
+## 第二版更新
+
+第一版实机返回 Out of Resources。已按 Z60U 实机内存布局补入高地址内存注册，详见[第二版启动固件及复验说明](HIGH-RAM-23G90.md)。新启动镜像保存在 Z60U-output/NX721J-23G90-R2，沿用已部署根卷和独立 Data。第二版已完成主机验证，尚未上机。
+
+## 首版构建时的结果
 
 NX721J 的 23G90 已生成 32 GiB HFSX 根卷、项目签名清单、读取表、绑定的设备树、内核和 Android v4 `boot.img`。输出目录为工作区中的 `Z60U-output/NX721J-iOS26.6.2`。请先看 `checks/status.json`、`checks/root-audit.json` 和 `boot/verified.json`。本次只在 Mac 上验证，没有连接手机、修改分区或预置恢复。主机结果无法证明 Image4 初始化、真实根卷挂载或进入桌面。
 

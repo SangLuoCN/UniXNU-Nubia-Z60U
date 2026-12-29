@@ -47,9 +47,9 @@ R2 的实机录像确认高地址注册已经通过，启动项返回 Not Ready�
 
 ### 独立 Data 的种子标识
 
-首次返回后读出的 Data 位图为空。原始安装入口把 DBRDISK1 文件的 SHA-256 填入头部，旧主机测试也使用该值。R3 中的 NativeRamBlock 使用 K80 的 SeedDisk.h 计算 4 GiB 稀疏盘标识。两者不同，原始回读的头部通过 CRC 检查，但 K80 的 checkHeader 返回 3。这会阻止启用持久 Data，未确认 R3 实机已到达该检查。
+首版主机构建曾把 DBRDISK1 文件的 SHA-256 填入头部；R3 中的 NativeRamBlock 实际按 K80 的 SeedDisk.h 计算 4 GiB 稀疏盘标识，因此首版头部虽然 CRC 正确，K80 的 `checkHeader` 返回 3。该问题已修正：头部现在使用存储标识 `dda74ada6ce4d0e94371081f5ca7cc5eda761bd3118d655d729932659a48f304`，主机消费者返回 `checkHeader=0`、`generation=1`。
 
-[data_seed.py](data_seed.py) 将种子文件摘要与存储标识分开记录，用 K80 原始编码器复核首块，再由 [check_data_seed26.cpp](check_data_seed26.cpp) 从内嵌种子重新计算标识并只读打开初始化元数据。正确件返回 0，头部与旧件的差异限于偏移 24–55 和 60–63。此检查针对全新空位图，不用于覆盖已使用的 Data。保留旧部署记录，重建时选择新的输出目录。
+[data_seed.py](data_seed.py) 现在将种子文件摘要与存储标识分开记录，用 K80 原始编码器复核首块，再由 [check_data_seed26.cpp](check_data_seed26.cpp) 从内嵌种子重新计算标识并只读打开初始化元数据。修正件的 33 块初始化摘要为 `b898465fa0cab274bf42b6b83cd77b9d36e2f3e32a67686d58db704b100395ff`。设备端 R3 单块修正后的回读也返回 `checkHeader=0`，位图保持全零。旧部署目录仍保留；复现时使用 `host26.py data --output <fresh-directory>`，并在 `test` 或 `root` 阶段通过 `--data-dir <fresh-directory>/data` 选择修正件，避免覆盖历史产物。
 
 ## 第二版构建时的记录
 

@@ -27,7 +27,7 @@ def save(path, obj):
     path.write_text(json.dumps(obj, indent=2, ensure_ascii=False) + "\n")
 
 
-def verify_host(ref, lab, out, snapshots, uefi):
+def verify_host(ref, lab, out, snapshots, uefi, *, data_dir=None):
     arch = lab / "uefi/Build/nx721jPkg/DEBUG_CLANGPDB"
     fw.publish(arch, uefi, out)
     pid = out / "pid1/init"
@@ -44,7 +44,8 @@ def verify_host(ref, lab, out, snapshots, uefi):
         fw.sha(tcache) == "8fd4ebf72a1c7517f6f324feb45a665a49ec79be6c733ce1e01f6d27e2983a91",
         "Static module",
     )
-    data = out / "data"
+    data = data_dir if data_dir is not None else out / "data"
+    print("Checking Data artifacts:", data, flush=True)
     metadata = (data / "shngdata-init-33blocks.bin").read_bytes()
     data_seed.validate_metadata(ref, metadata)
     fw.require((data / "shngdata-header.bin").read_bytes() == metadata[:4096], "Data header")
@@ -243,6 +244,7 @@ def main():
             "inputs",
             "firmware",
             "install",
+            "data",
             "common",
             "board",
             "oem-xnu",
@@ -273,6 +275,10 @@ def main():
     p.add_argument("--trial-revision", choices=["R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10"], default="R3")
     p.add_argument("--lab", type=Path)
     p.add_argument("--output", type=Path)
+    p.add_argument(
+        "--data-dir", type=Path,
+        help="Separate Data artifact directory to verify in test/root (default: OUTPUT/data)",
+    )
     p.add_argument("--firmware-work", type=Path, help="Private trial firmware workspace")
     p.add_argument("--ipsw", type=Path, default=Path.home() / "Downloads" / inputs.NAME)
     p.add_argument("--external-build", action="store_true",
@@ -292,6 +298,10 @@ def main():
     )
     a = p.parse_args()
     base = a.workspace.resolve()
+    if a.data_dir is not None:
+        if a.stage not in ("test", "root"):
+            p.error("--data-dir requires test or root")
+        a.data_dir = a.data_dir.resolve()
     if a.external_build and a.stage != "native-target":
         p.error("--external-build requires native-target")
     if a.stage == "native-target":
@@ -357,6 +367,8 @@ def main():
         import pid26
 
         pid26.build(install, cache, out)
+        data_seed.build(install, out)
+    elif a.stage == "data":
         data_seed.build(install, out)
     elif a.stage == "common":
         common26.common(ref, core, cache, lab / "kernel")
@@ -448,7 +460,7 @@ def main():
         fw.require(fw.sha(a.ipsw) == inputs.LOCK["sha256"], "IPSW checksum mismatch")
         common26.media(lab / "UniXNU-zorn", lab, cache, a.ipsw)
     elif a.stage == "test":
-        verify_host(ref, lab, out, snapshots, uefi)
+        verify_host(ref, lab, out, snapshots, uefi, data_dir=a.data_dir)
     elif a.stage == "root":
         folder = a.volumes or lab / "ipsw-volumes"
         osvol, sysvol = [
@@ -460,7 +472,7 @@ def main():
         app = inputs.LOCK["components"]["Cryptex1,AppOS"]
         appvol = lab / "ipsw-volumes" / app["member"]
         fw.require(fw.sha(appvol) == app["sha256"], "AppOS checksum")
-        verify_host(ref, lab, out, snapshots, uefi)
+        verify_host(ref, lab, out, snapshots, uefi, data_dir=a.data_dir)
         md = mac_root.compose(install, out, osvol, sysvol, appvol, out / "pid1/init", a.resume_os)
         tree26.bind(ref, snapshots, Path(md["root_image"]), lab / "bound-root")
 

@@ -43,7 +43,14 @@ def validate_metadata(ref, init):
             '-I', ref / 'native/ios26/storage', Path(__file__).with_name('check_data_seed26.cpp'),
             '-o', checker,
         ], check=True)
-        subprocess.run([checker], input=init, check=True)
+        result = subprocess.run([checker], input=init, check=False)
+        require(
+            result.returncode == 0,
+            'K80 rejected Data metadata (consumer exit %d). '
+            'Generate current artifacts with host26.py data --output <fresh-directory> '
+            'and select <fresh-directory>/data with --data-dir when running test/root; '
+            'keep prior deployment artifacts unchanged.' % result.returncode,
+        )
     require(sha(init) == INIT_SHA256, 'Data metadata differs from the 23G90 reference')
 
 

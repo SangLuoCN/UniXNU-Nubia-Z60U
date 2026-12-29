@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 COMPATIBLE = b"zte,nx721j\0qcom,pineapple\0qcom,sm8650\0"
 
 
-def board_tree(ref, bound=None):
+def board_tree(ref, bound=None, *, single_use=False):
     hw = runpy.run_path(str(HERE.parent / "scripts/make-nx721j-adt.py"))
     k = runpy.run_path(str(ref / "scripts/build-zorn-ios26-adt.py"))
     options = Namespace(
@@ -27,7 +27,7 @@ def board_tree(ref, bound=None):
         dram_base=0,
         dram_size=0,
         owned_memory_size=8 << 30,
-        single_use=False,
+        single_use=single_use,
         root_match_volume_uuid=None,
         unique_chip_id=None,
         data_ramdisk=False,

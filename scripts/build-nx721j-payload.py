@@ -256,11 +256,13 @@ def stage_payload(args: argparse.Namespace, kernel: Path, adt: Path,
         shutil.copyfile(data_ramdisk, payloads / "scratch-data.img")
 
     initrd = "initrd = \"Payloads/scratch-data.img\"\n" if data_ramdisk else ""
+    policy = 'connect_all = false\non_return = "reset"\nreturn_timeout = 8\n' if args.nx_trial else ""
     config = (
         "version = 1\n"
         "[boot]\n"
         f"timeout = {args.timeout}\n"
         "default = \"xnu\"\n"
+        f"{policy}"
         "[kits]\n"
         "autoload = false\n"
         "[[entry]]\n"
@@ -303,6 +305,7 @@ def build_menu_probe(output: Path, size_mib: int) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--nx-trial", action="store_true", help="Private one-use NX721J 23G90 boot with prearmed Recovery")
     parser.add_argument("--edk2-23g90", action="store_true",help="Use the NX721J 23G90 embedded FAT32 layout")
     parser.add_argument("--menu-only", action="store_true",
                         help="only display NX721J FAT OK, then return to firmware")
@@ -327,6 +330,8 @@ def main() -> int:
     parser.add_argument("--volume-label", default="NX721J",
                         help="FAT volume label, at most 11 ASCII characters")
     args = parser.parse_args()
+    if args.nx_trial and (not args.edk2_23g90 or args.menu_only or args.timeout != 0 or not args.trust_cache or args.data_ramdisk):
+        fail("Expected 23G90 disk-root trial without initrd")
 
     if not 0 <= args.timeout <= 600:
         fail("--timeout must be between 0 and 600 seconds")
@@ -364,6 +369,17 @@ def main() -> int:
         if content_bytes > args.size_mib * 1024 * 1024 * 0.95:
             fail(f"payload files use {content_bytes} bytes; increase --size-mib")
         write_fat_volume(stage, output, args.volume_label, args.size_mib, edk2=args.edk2_23g90)
+        if args.nx_trial:
+            marker = struct.pack("<8sII", b"ZORNGHWD", 1, 0xfffffffe)
+            with output.open("r+b") as disk:
+                primary = disk.read(512)
+                backup, = struct.unpack_from("<H", primary, 50)
+                disk.seek(backup * 512)
+                if backup == 0 or primary != disk.read(512):
+                    fail("Trial BPB copies differ")
+                for lba in (0, backup):
+                    disk.seek(lba * 512 + 0x180)
+                    disk.write(marker)
 
     report_data = {
         "target": "ZTE Nubia Z60 Ultra NX721J",

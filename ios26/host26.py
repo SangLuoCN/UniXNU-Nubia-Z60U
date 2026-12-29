@@ -258,6 +258,8 @@ def main():
             "package",
             "audit-root",
             "audit-release",
+            "trial",
+            "audit-trial",
             "link",
             "verify-root",
             "sign-root",
@@ -269,6 +271,7 @@ def main():
     p.add_argument("--workspace", type=Path, default=HERE.parents[2])
     p.add_argument("--lab", type=Path)
     p.add_argument("--output", type=Path)
+    p.add_argument("--firmware-work", type=Path, help="Private trial firmware workspace")
     p.add_argument("--ipsw", type=Path, default=Path.home() / "Downloads" / inputs.NAME)
     p.add_argument("--volumes", type=Path)
     p.add_argument(
@@ -285,6 +288,18 @@ def main():
     )
     a = p.parse_args()
     base = a.workspace.resolve()
+    if a.stage in ("trial", "audit-trial"):
+        # Do not create the destination before the private builder can publish atomically.
+        import audit_trial26
+        import trial26
+
+        fw.require(a.lab is None, "Use --firmware-work for the trial firmware")
+        target = (a.output or base / "Z60U-output/NX721J-23G90-R3").resolve()
+        ws = (a.firmware_work or base / ".local-build/nx26/r3/final").resolve()
+        if a.stage == "trial":
+            trial26.build(base, ws, target, True)
+        print(json.dumps(audit_trial26.audit(base, ws, target), indent=2))
+        return
     lab = (a.lab or base / ".local-build/nx26").resolve()
     out = (a.output or base / "Z60U-output/NX721J-iOS26.6.2").resolve()
     cache = base / "references/UniXNU-Nubia-Z60U/out/nx721j-23g90/sources"

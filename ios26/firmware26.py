@@ -76,7 +76,7 @@ EFI_STATUS NxRegisterHighRam (UINT64 FatAddress, UINT64 FatSize, UINTN *Stage);"
     shutil.copyfile(HERE / "NxHighRam26.c", directory / "NxHighRam26.c")
 
 
-def firmware(out, ref, uefi, core):
+def firmware(out, ref, uefi, core, *, trial_uefi=None):
     require(revision(uefi) == UEFI_PIN and revision(core) == CORE_PIN, "Wrong board/core revisions")
     require(
         not (out.is_relative_to(uefi) or out.is_relative_to(core)), "Keep output outside firmware inputs"
@@ -108,6 +108,10 @@ def firmware(out, ref, uefi, core):
         ref / "patches/ios26-from-scratch/uefi/darwinboot26/DarwinBootPkg",
         staged / "drivers/DarwinBoot/DarwinBootPkg",
     )
+    if trial_uefi is not None:
+        import trial_firmware26
+
+        trial_firmware26.stage(workspace, staged, core, ref, trial_uefi)
     env = dict(os.environ, UNIXNU_ROOT=str(staged))
     with (out / "firmware.log").open("w") as log:
         call(

@@ -2,7 +2,11 @@
 
 本分支 `nx721j/ios26.6.2-k80` 基于原设备仓库 `679eb42`，使用 [K80 main 87a1a27 的 23G90 指南](https://github.com/kerrinz/UniXNU-zorn/blob/87a1a2733979c9b20c8dbabdcabd13239a2070b4/docs/ios26-from-scratch-guide.md) 和同一提交的构建脚本。原有 `build.py`、`diagnostic.py`、旧交接文档属于历史实验。当前入口为 [host26.py](host26.py)。本分支仅做主机构建，没有连接手机。
 
-## 第二版更新
+## 第三版更新
+
+R2 的实机录像确认高地址注册已经通过，启动项返回 Not Ready。R3 对照 K80 补入 EFI 随机源、独立单次输入、早期看门狗与失败复位。见 [R3 对照、主机复验及单次使用说明](TRIAL-23G90.md)。当前入口为 host26.py 的 trial 和 audit-trial。R3 未上机。
+
+## 第二版构建时的记录
 
 第一版实机返回 Out of Resources。已按 Z60U 实机内存布局补入高地址内存注册，详见[第二版启动固件及复验说明](HIGH-RAM-23G90.md)。新启动镜像保存在 Z60U-output/NX721J-23G90-R2，沿用已部署根卷和独立 Data。第二版已完成主机验证，尚未上机。
 

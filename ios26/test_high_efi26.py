@@ -61,6 +61,11 @@ def execute(driver, symbols, tree, payload, case):
     put(BS + 0x148, "Q", DISK)
     put(DS + 0x18, "Q", ADD)
     put(DS + 0x38, "QQ", GET, SET)
+    with_watchdog = "ArmCallSmc" in symbols
+    watchdog = []
+    if case == "missing_marker":
+        payload = payload[:0x180] + bytes(16) + payload[0x190:]
+        em.mem_write(FAT + 0x180, bytes(16))
     crc = zlib.crc32(payload)
     if case == "bad_crc":
         crc ^= 1
@@ -87,6 +92,19 @@ def execute(driver, symbols, tree, payload, case):
             assert a == FAT and b == len(payload)
             put(c, "I", zlib.crc32(payload))
             trace.append("crc")
+        elif with_watchdog and addr == BASE + symbols["ArmCallSmc"]:
+            fid, x, y = struct.unpack("<3Q", m.mem_read(a, 24))
+            watchdog.append((fid, x, y))
+            if fid == 0x84000009:
+                assert case == "watchdog_error"
+                stages.append("reset")
+                m.emu_stop()
+                return
+            # This hook models only the external monitor, not the driver's decisions.
+            assert fid in (0x86000005, 0x86000006, 0x86000007, 0x86000008)
+            error = case == "watchdog_error" and fid == 0x86000008
+            put(a, "3Q", int(error), 1, 0)
+            rc = a
         elif addr == GET:
             assert a == LO
             occupied = case == "busy"
@@ -144,6 +162,7 @@ def execute(driver, symbols, tree, payload, case):
     for a in (
         [CRC, GET, ADD, SET, DISK, EXIT, ALLOC]
         + list(registers)
+        + ([BASE + symbols["ArmCallSmc"]] if with_watchdog else [])
         + [
             BASE + symbols[n]
             for n in ("Report", "DebugAssert", "DebugPrint", "UpdateRegionMappingRecursive")
@@ -161,6 +180,8 @@ def execute(driver, symbols, tree, payload, case):
     good = ["crc", "get", "map", "add", "set", "get", "disk"]
     expected = {
         "live": (good, []),
+        "missing_marker": (good[:1], [16]),
+        "watchdog_error": (good[:1], ["reset"]),
         "busy": (good[:2], [12]),
         "bad_crc": (good[:1], [4]),
         "bad_x0": (good[:1], [10]),
@@ -169,6 +190,20 @@ def execute(driver, symbols, tree, payload, case):
     }
     assert (trace, stages) == expected[case], (case, trace, stages, hex(em.reg_read(reg.UC_ARM64_REG_PC)))
     assert not any(em.mem_read(BOX, 8))
+    if with_watchdog:
+        expected_wdt = [
+            (0x86000006, 0, 0),
+            (0x86000005, 2, 0),
+            (0x86000008, 60000, 65000),
+            (0x86000007, 0, 0),
+            (0x86000005, 3, 0),
+            (0x86000006, 0, 0),
+        ]
+        if case in ("missing_marker", "bad_crc"):
+            expected_wdt = []
+        elif case == "watchdog_error":
+            expected_wdt = expected_wdt[:3] + [(0x84000009, 0, 0)]
+        assert watchdog == expected_wdt, (watchdog, expected_wdt)
     print("PASS", case, trace, stages or "FAT publication reached", flush=True)
     return {"case": case, "calls": trace, "stop": stages or ["publish_disk"]}
 
@@ -327,7 +362,10 @@ def main():
     recovery_iomem(a.iomem)
     check_bootshim(blob, tree)
     results = []
-    for case in ["live", "busy", "bad_x0", "bad_crc", "bad_fdt", "mmu_error"]:
+    cases = ["live", "busy", "bad_x0", "bad_crc", "bad_fdt", "mmu_error"]
+    if "ArmCallSmc" in symbols:
+        cases.extend(["missing_marker", "watchdog_error"])
+    for case in cases:
         dt = bytes(4) + tree[4:] if case == "bad_fdt" else tree
         results.append(execute(image, symbols, dt, payload, case))
     adt = (a.payload.parent / "kernel.macho.adt").read_bytes()

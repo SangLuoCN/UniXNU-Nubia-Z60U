@@ -106,7 +106,7 @@ def verify_link(lab, out, g, cd):
     return info
 
 
-def check_boot(ref, lab, uefi, out, folder, g, cd, tmp, *, firmware=None):
+def check_boot(ref, lab, uefi, out, folder, g, cd, tmp, *, firmware=None, trial=None):
     k = runpy.run_path(str(ref / "scripts/package-zorn-ios26-boot.py"))
     nx = runpy.run_path(str(uefi / "scripts/nx721j_embedded.py"))
     boot = folder / "boot.img"
@@ -157,10 +157,17 @@ def check_boot(ref, lab, uefi, out, folder, g, cd, tmp, *, firmware=None):
         (tmp / name).write_bytes(item)
     adt = tmp / "kernel.macho.adt"
     tc = tmp / "kernel.macho.trustcache"
-    require(sha(adt) == sha(lab / "bound-root/kernel.macho.adt"), "Stale device tree")
+    reference = lab / "bound-root/kernel.macho.adt"
+    if trial is None:
+        require(sha(adt) == sha(reference), "Stale device tree")
+    else:
+        from trial26 import validate_menu, validate_tree
+
+        validate_menu(menu, primary, backup)
+        validate_tree(ref, adt.read_bytes(), reference.read_bytes(), trial["adt_digest"], trial["props"])
     tree26.verify(ref, adt.read_bytes(), (lab / "kernel/nx-headers/ZornRootWindow26.h").read_text())
     receipt = check_cache(k, out, tc, cd)
-    drv = lab / "core/drivers/DarwinBoot/DarwinBootPkg/Driver"
+    drv = (lab / "core" if trial is None else trial["core"]) / "drivers/DarwinBoot/DarwinBootPkg/Driver"
     call(
         "xcrun",
         "--sdk",

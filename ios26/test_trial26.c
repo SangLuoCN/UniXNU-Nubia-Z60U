@@ -53,5 +53,5 @@ int main(int argc,char **argv) {
     assert(IsZeroBuffer(input,sizeof(input)));
     DarwinPacErase(output,sizeof(output));
     free(kernel);free(adt);
-    puts("PASS R2 unavailable case refused, R3 one-use path accepted, hardware priority, zeroization, truncation and five invalid inputs");
+    puts("PASS R2 unavailable case refused, per-boot input accepted, hardware priority, zeroization, truncation and five invalid inputs");
 }

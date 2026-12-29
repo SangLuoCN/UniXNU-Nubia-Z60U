@@ -1,4 +1,4 @@
-"""Offline verification of a private R3 image against its deployed root and V3 format."""
+"""Offline verification of a private trial image against its deployed root and V3 format."""
 
 import argparse
 import hashlib
@@ -16,6 +16,7 @@ import tree26
 from firmware26 import require, sha
 from trial26 import (
     firmware_check,
+    normal_boot_args,
     read,
     validate_menu,
     validate_tree,
@@ -23,7 +24,7 @@ from trial26 import (
 )
 
 
-def audit(base, ws, dest):
+def audit(base, ws, dest, revision="R3"):
     target = dest / "boot/boot.img"
     require(
         target.is_file()
@@ -43,7 +44,44 @@ def audit(base, ws, dest):
     original = archive / "NX721J-iOS26.6.2"
     old = archive / "NX721J-23G90-R2"
     current = read(dest / "boot/verified.json")
+    require(current.get("trial_revision", "R3") == revision, "Trial revision mismatch")
     previous = read(old / "boot/verified.json")
+    if revision in ("R5", "R6", "R7", "R8", "R9", "R10"):
+        if revision == "R10":
+            import capture10 as progress26
+            require(sha(dest / "checks/staging.json") ==
+                    "4103b1f6f2d4c58445e20881529e81d120937175db8001b671859818a07c8b3c",
+                    "R10 app catalog mismatch")
+        elif revision == "R9":
+            import capture9 as progress26
+        elif revision == "R8":
+            import capture8 as progress26
+        elif revision == "R7":
+            import capture7 as progress26
+        elif revision == "R6":
+            import capture26 as progress26
+        else:
+            import progress26
+        diagnostic = ws / "progress"
+        pin = progress26.check_kernel(diagnostic, original, lab)
+        if revision in ("R6", "R7", "R8", "R9", "R10"):
+            obj = read(diagnostic / "objects.json")
+            require(current["trace"] == {key: obj[key] for key in
+                    ("trial_id","relative_lba","absolute_lba","block_count","block_size","preflight")},
+                    "Log geometry or trial ID mismatch")
+        require(read(dest / "checks/objects.json") == read(diagnostic / "objects.json")
+                and read(dest / "checks/kernel.json") == read(diagnostic / "linked/build-manifest.json"),
+                "Stale diagnostic receipts")
+        geometry = read(original / "geometry/device-geometry.json")
+        with tempfile.TemporaryDirectory(dir=lab) as work:
+            cd = package26.get_hashes(lab, original, Path(work))
+            checked = package26.verify_link(lab, diagnostic, geometry, cd)
+        import entry26
+        manifest = read(diagnostic / "linked/build-manifest.json")
+        require(pin == checked["sha256"] and current["kernel"] == checked ==
+                entry26.expected(previous["kernel"],manifest,diagnostic,revision),
+                "Diagnostic kernel metadata")
+        original = diagnostic
     deploy = read(archive / "NX721J-23G90-deploy/deployment.json")
     nx = runpy.run_path(str(fw / "scripts/nx721j_embedded.py"))
     image = target.read_bytes()
@@ -73,7 +111,7 @@ def audit(base, ws, dest):
         backup = raw[start : start + 512]
         require(backup == primary, "FAT copies differ")
         menu = tomllib.loads(nx["read_payload_file"](fat, "unixnu.toml").decode("ascii"))
-        validate_menu(menu, primary, backup)
+        validate_menu(menu, primary, backup, revision)
         require(
             "driver" not in menu and not menu["kits"]["autoload"] and "initrd" not in menu["entry"][0],
             "Unexpected driver or initrd",
@@ -111,7 +149,8 @@ def audit(base, ws, dest):
             "Bound root or DRAM mismatch",
         )
         require(
-            current["args"] == previous["args"] == package26.ARGS
+            current["args"] == package26.ARGS
+            and normal_boot_args(current["args"]) == normal_boot_args(previous["args"])
             and current["trust"] == previous["trust"]
             and current["components"] == previous["components"],
             "Boot contract changed",
@@ -125,10 +164,13 @@ def audit(base, ws, dest):
             "Unexpected copy of private trial material",
         )
     result.update(
+        trial_revision=revision,
         firmware_only_checked_on_host=True,
         os_boot_confirmed=False,
         boot_request_sent=False,
-        kernel_and_trust_equal_r2=True,
+        kernel_and_trust_equal_r2=revision in ("R3","R4"),
+        trust_equal_r2=True,
+        diagnostic_kernel=revision in ("R5","R6","R7","R8","R9","R10"),
         verified_root_equal_deployment=True,
         full_boot_args_preserved=True,
         return_timeout=menu["boot"]["return_timeout"],
@@ -143,9 +185,10 @@ if __name__ == "__main__":
     a.add_argument("--workspace", type=Path, default=Path(__file__).resolve().parents[3])
     a.add_argument("--firmware-work", type=Path, required=True)
     a.add_argument("--output", type=Path, required=True)
+    a.add_argument("--trial-revision", choices=["R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10"], default="R3")
     opts = a.parse_args()
     print(
         json.dumps(
-            audit(opts.workspace.resolve(), opts.firmware_work.resolve(), opts.output.resolve()), indent=2
+            audit(opts.workspace.resolve(), opts.firmware_work.resolve(), opts.output.resolve(), opts.trial_revision), indent=2
         )
     )

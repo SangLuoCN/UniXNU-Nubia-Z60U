@@ -64,10 +64,24 @@ def main(base):
             "on_return": "reset",
             "return_timeout": 8,
         },
-        "entry": [{"id": "xnu", "title": trial.TITLE, "args": trial.package26.ARGS, "type": "xnu"}],
+        "entry": [{"id": "xnu", "title": trial.title("R3"), "args": trial.package26.ARGS, "type": "xnu"}],
     }
+    assert menu["entry"][0]["args"].split().count("launchd_unsecure_cache=1") == 1
+    baseline_args = trial.normal_boot_args(menu["entry"][0]["args"])
+    assert "launchd_unsecure_cache" not in baseline_args
+    assert trial.normal_boot_args(baseline_args) == baseline_args
     sector = bytes(0x180) + trial.MODE1 + bytes(112)
     trial.validate_menu(menu, sector, sector)
+    r4 = copy.deepcopy(menu)
+    r4["entry"][0]["title"] = trial.title("R4")
+    trial.validate_menu(r4, sector, sector, "R4")
+    expect_rejection(trial.validate_menu, menu, sector, sector, "R4")
+    expect_rejection(trial.validate_menu, r4, sector, sector, "R3")
+    r5 = copy.deepcopy(menu)
+    r5["entry"][0]["title"] = trial.title("R5")
+    trial.validate_menu(r5, sector, sector, "R5")
+    expect_rejection(trial.validate_menu, r5, sector, sector, "R4")
+    expect_rejection(trial.validate_menu, r4, sector, sector, "R5")
     for key, value in [
         ("on_return", "menu"),
         ("return_timeout", 0),

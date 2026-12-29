@@ -23,10 +23,14 @@ from firmware26 import call, require, sha
 HERE = Path(__file__).resolve().parent
 # The trial selector is for an installation with recovery pre-armed by the
 # external operator. No host command below sets up recovery or writes a device.
+# Keep the launchd cache development switch aligned with K80's iOS 26 resume
+# diagnostic; the host-side root audit still verifies the stock cache and its
+# detached signature.
 ARGS = (
     "rootdev=md0 -v launchdsuffix=release zorn_wdt=1 zorn26_prearmed_recovery=1 "
     "zorn26_trial_seconds=300 zorn26_cpu_presenter=1 zorn26_software_accelerator=2 "
-    "sample=0 zorn26_data_write=1 native-ufs-target=nx721j native-ufs-probe=2"
+    "sample=0 zorn26_data_write=1 native-ufs-target=nx721j native-ufs-probe=2 "
+    "launchd_unsecure_cache=1"
 )
 STATIC = "8fd4ebf72a1c7517f6f324feb45a665a49ec79be6c733ce1e01f6d27e2983a91"
 
@@ -163,7 +167,7 @@ def check_boot(ref, lab, uefi, out, folder, g, cd, tmp, *, firmware=None, trial=
     else:
         from trial26 import validate_menu, validate_tree
 
-        validate_menu(menu, primary, backup)
+        validate_menu(menu, primary, backup, trial.get("revision", "R3"))
         validate_tree(ref, adt.read_bytes(), reference.read_bytes(), trial["adt_digest"], trial["props"])
     tree26.verify(ref, adt.read_bytes(), (lab / "kernel/nx-headers/ZornRootWindow26.h").read_text())
     receipt = check_cache(k, out, tc, cd)

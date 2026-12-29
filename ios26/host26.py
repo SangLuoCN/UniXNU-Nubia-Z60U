@@ -45,11 +45,9 @@ def verify_host(ref, lab, out, snapshots, uefi):
         "Static module",
     )
     data = out / "data"
-    fw.require(
-        fw.sha(data / "shngdata-init-33blocks.bin")
-        == "2eb1b9053508e9e8567efdb2cab238ffc7f5353f85a9b5569647071052c67975",
-        "Data overlay",
-    )
+    metadata = (data / "shngdata-init-33blocks.bin").read_bytes()
+    data_seed.validate_metadata(ref, metadata)
+    fw.require((data / "shngdata-header.bin").read_bytes() == metadata[:4096], "Data header")
     fw.require(
         fw.sha(data / "NX721J-23G90-Data-seed.hfsx")
         == "b40a70d40bb06248ff015450227be413263ee4474df6e8dcb50abf9b7cac2df1",
@@ -260,6 +258,9 @@ def main():
             "audit-release",
             "trial",
             "audit-trial",
+            "native-preflight",
+            "native-integration",
+            "native-target",
             "link",
             "verify-root",
             "sign-root",
@@ -269,10 +270,13 @@ def main():
         ],
     )
     p.add_argument("--workspace", type=Path, default=HERE.parents[2])
+    p.add_argument("--trial-revision", choices=["R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10"], default="R3")
     p.add_argument("--lab", type=Path)
     p.add_argument("--output", type=Path)
     p.add_argument("--firmware-work", type=Path, help="Private trial firmware workspace")
     p.add_argument("--ipsw", type=Path, default=Path.home() / "Downloads" / inputs.NAME)
+    p.add_argument("--external-build", action="store_true",
+                   help="Use an attached APFS build volume at .local-build/nx26/r11/volume")
     p.add_argument("--volumes", type=Path)
     p.add_argument(
         "--resume-os",
@@ -288,17 +292,35 @@ def main():
     )
     a = p.parse_args()
     base = a.workspace.resolve()
+    if a.external_build and a.stage != "native-target":
+        p.error("--external-build requires native-target")
+    if a.stage == "native-target":
+        import native_target26
+        native_target26.run(base, a.ipsw, external=a.external_build)
+        return
+    if a.stage == "native-integration":
+        import integration26
+
+        integration26.run(base)
+        print("Host evidence only. Original component integration remains incomplete.")
+        return
+    if a.stage == "native-preflight":
+        import security26
+
+        security26.run(base, base / ".local-build/nx26/r10", base / "Z60U-output/NX721J-23G90-R10-host")
+        return
     if a.stage in ("trial", "audit-trial"):
         # Do not create the destination before the private builder can publish atomically.
         import audit_trial26
         import trial26
 
         fw.require(a.lab is None, "Use --firmware-work for the trial firmware")
-        target = (a.output or base / "Z60U-output/NX721J-23G90-R3").resolve()
-        ws = (a.firmware_work or base / ".local-build/nx26/r3/final").resolve()
+        rev = a.trial_revision
+        target = (a.output or base / f"Z60U-output/NX721J-23G90-{rev}").resolve()
+        ws = (a.firmware_work or base / f".local-build/nx26/{rev.lower()}/final").resolve()
         if a.stage == "trial":
-            trial26.build(base, ws, target, True)
-        print(json.dumps(audit_trial26.audit(base, ws, target), indent=2))
+            trial26.build(base, ws, target, True, rev)
+        print(json.dumps(audit_trial26.audit(base, ws, target, rev), indent=2))
         return
     lab = (a.lab or base / ".local-build/nx26").resolve()
     out = (a.output or base / "Z60U-output/NX721J-iOS26.6.2").resolve()

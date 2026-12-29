@@ -187,18 +187,24 @@ def verified_libs(ref, lab):
     print("PASS VerifiedRoot and mbedTLS library units", len(src))
 
 
-def link_audit(ref, lab, *, output=None, snapshots=None):
+def link_audit(ref, lab, *, output=None, snapshots=None, trace=None, capture=False, target_trust=None):
     """Invoke the reference linker in an isolated directory on existing objects."""
     import tempfile
 
     require(revision(ref) == sources.K80, "Unexpected K80 source")
+    require(target_trust is None or capture == "R10-host", "Native trust requires isolated link")
     k = runpy.run_path(str(ref / "scripts/build-zorn-ios26-kernel.py"))
     kernel = lab / "kernel"
     import link26
 
     if output is not None:
         geom = link26.current_inputs(ref, lab, output, snapshots)
-    with tempfile.TemporaryDirectory(dir=lab, prefix="partial-link-") as scratch:
+    scratch_root = lab
+    if target_trust is not None:
+        require(trace is not None and trace.resolve().is_relative_to(lab.resolve() / "r11"),
+                "expected private native link directory")
+        scratch_root = trace.resolve()
+    with tempfile.TemporaryDirectory(dir=scratch_root, prefix="partial-link-") as scratch:
         dest = Path(scratch)
         for group in (
             "obj26",
@@ -220,7 +226,8 @@ def link_audit(ref, lab, *, output=None, snapshots=None):
             if group == "obj26":
                 import subprocess
 
-                subprocess.run(["cp", "-cR", str(src), str(target)], check=True)
+                copy_options = "-cR" if src.stat().st_dev == dest.stat().st_dev else "-R"
+                subprocess.run(["cp", copy_options, str(src), str(target)], check=True)
                 filelist = target / "DEVELOPMENT_ARM64_ZORN/link.filelist"
                 paths = [Path(p) for p in filelist.read_text().splitlines() if p.strip()]
                 local = [target / p.resolve().relative_to(src.resolve()) for p in paths]
@@ -245,17 +252,39 @@ def link_audit(ref, lab, *, output=None, snapshots=None):
 
             for name in ["ZornVerifiedRootTable26.o", "ZornVerifiedRootPolicyBytes26.o"]:
                 shutil.copyfile(binding / name, dest / "verified-root-policy" / name)
+        if capture == "R10-host":
+            import early_security26
+
+            require(output is not None and trace is not None and
+                    trace.resolve().is_relative_to(lab.resolve() / ("r11" if target_trust is not None else "r10")), "Host security staging only")
+            early_security26.stage_host_objects(kernel, dest, trace, target=target_trust)
+        elif trace is not None:
+            if capture == "R10":
+                import capture10 as progress26
+            elif capture == "R9":
+                import capture9 as progress26
+            elif capture == "R8":
+                import capture8 as progress26
+            elif capture == "R7":
+                import capture7 as progress26
+            elif capture:
+                import capture26 as progress26
+            else:
+                import progress26
+            require(output is not None, "Diagnostic relink needs original verified inputs")
+            progress26.compile_trace(kernel, dest, trace)
         link26.configure_linker(k["stage_link"])
         try:
             k["stage_link"](dest, k["detect_sdk"](None))
             if output is not None:
-                link26.publish(dest, output, geom, receipts)
+                link26.publish(dest, trace if trace is not None else output, geom, receipts)
         finally:
+            audit_log = trace if trace is not None else lab
             for log in (dest / "logs").glob("*.log"):
-                (lab / ("audit-" + log.name)).write_bytes(log.read_bytes())
+                (audit_log / ("audit-" + log.name)).write_bytes(log.read_bytes())
             p = dest / "kernel/link.filelist"
             if p.is_file():
-                (lab / "audit-filelist.txt").write_text(p.read_text().replace(str(dest), "$AUDIT"))
+                (audit_log / "audit-filelist.txt").write_text(p.read_text().replace(str(dest), "$AUDIT"))
 
 
 def kernel_payload_objects(kernel, dest, lab):

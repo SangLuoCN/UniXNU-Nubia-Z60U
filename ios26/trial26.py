@@ -23,7 +23,19 @@ from firmware26 import call, require, sha
 
 HERE = Path(__file__).resolve().parent
 MODE1 = struct.pack("<8sII", b"ZORNGHWD", 1, 0xFFFFFFFE)
-TITLE = "NX721J 23G90 R3"
+
+
+def normal_boot_args(value):
+    """Remove the one K80 cache-development switch for baseline comparison."""
+    return " ".join(
+        token for token in value.split()
+        if token.partition("=")[0] != "launchd_unsecure_cache"
+    )
+
+
+def title(revision):
+    require(revision in ("R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10"), "Unsupported trial revision")
+    return f"NX721J 23G90 {revision}"
 
 
 def read(p):
@@ -34,7 +46,7 @@ def store(p, data):
     p.write_text(json.dumps(data, indent=2) + "\n")
 
 
-def validate_menu(menu, primary, backup):
+def validate_menu(menu, primary, backup, revision="R3"):
     require(
         menu["boot"]
         == {
@@ -45,7 +57,7 @@ def validate_menu(menu, primary, backup):
             "return_timeout": 8,
         }
         and len(menu["entry"]) == 1
-        and menu["entry"][0]["title"] == TITLE
+        and menu["entry"][0]["title"] == title(revision)
         and menu["entry"][0]["id"] == "xnu"
         and menu["entry"][0]["type"] == "xnu"
         and menu["entry"][0]["args"] == package26.ARGS,
@@ -153,7 +165,7 @@ def validate_tree(ref, payload, original, expected, props):
     )
 
 
-def firmware_check(arch, ws, ref, zorn, nx, firmware):
+def firmware_check(arch, ws, ref, zorn, nx, firmware, *, fileset=False):
     volume = nx["fvmain"]((firmware / "SILICIUM_UEFI.fd").read_bytes())
     modules = {}
     offset = (struct.unpack_from("<H", volume, 48)[0] + 7) & ~7
@@ -197,12 +209,33 @@ def firmware_check(arch, ws, ref, zorn, nx, firmware):
         "Missing watchdog",
     )
     db = ws / "core/drivers/DarwinBoot/DarwinBootPkg/Driver"
-    for fname in ["DarwinPacEntropy.h", "DarwinPacFixups.h", "DarwinBootImage.h", "Entry.S"]:
-        require(
-            sha(db / fname)
-            == sha(ref / "patches/ios26-from-scratch/uefi/darwinboot26/DarwinBootPkg/Driver" / fname),
-            "Original verification logic changed",
-        )
+    if fileset:
+        import fileset26
+
+        # Reconstruct the complete expected driver from the pinned K80 source
+        # instead of trusting a marker in the EFI or exempting patched files.
+        require(fw.revision(ref) == sources.K80, "K80 revision")
+        call("git", "-C", ref, "diff", "--quiet", "HEAD", "--")
+        with tempfile.TemporaryDirectory() as temporary:
+            expected = Path(temporary) / "Driver"
+            shutil.copytree(
+                ref / "patches/ios26-from-scratch/uefi/darwinboot26/DarwinBootPkg/Driver",
+                expected,
+            )
+            uefi_trial.diagnostics(expected, "R10")
+            fileset26.stage(expected)
+            for item in expected.iterdir():
+                if item.is_file():
+                    require(sha(db / item.name) == sha(item), "Driver drift " + item.name)
+        require("NX R10:".encode("utf-16-le") in (firmware / "DarwinBoot26.efi").read_bytes(),
+                "Missing R10 loader marker")
+    else:
+        for fname in ["DarwinPacEntropy.h", "DarwinPacFixups.h", "DarwinBootImage.h", "Entry.S"]:
+            require(
+                sha(db / fname)
+                == sha(ref / "patches/ios26-from-scratch/uefi/darwinboot26/DarwinBootPkg/Driver" / fname),
+                "Original verification logic changed",
+            )
     policy = ws / "core/package/UniXNUPkg/Library/UniXNULib/ReturnPolicy.h"
     require(
         sha(policy) == sha(ref / "patches/ios26-from-scratch/uefi/unixnu-return-policy/ReturnPolicy.h"),
@@ -220,7 +253,8 @@ def firmware_check(arch, ws, ref, zorn, nx, firmware):
     }
 
 
-def build(base, ws, target, compile_firmware):
+def build(base, ws, target, compile_firmware, revision="R3"):
+    menu_title = title(revision)
     lab = base / ".local-build/nx26"
     original = base / "Z60U-output/NX721J-iOS26.6.2"
     r2 = base / "Z60U-output/NX721J-23G90-R2"
@@ -247,9 +281,27 @@ def build(base, ws, target, compile_firmware):
         and previous["boot_sha256"] == sha(r2 / "boot/boot.img"),
         "Deployment and R2 identity mismatch",
     )
+    if revision in ("R5", "R6", "R7", "R8", "R9", "R10"):
+        if revision == "R10":
+            import capture10 as progress26
+        elif revision == "R9":
+            import capture9 as progress26
+        elif revision == "R8":
+            import capture8 as progress26
+        elif revision == "R7":
+            import capture7 as progress26
+        elif revision == "R6":
+            import capture26 as progress26
+        else:
+            import progress26
+        ws.mkdir(parents=True, exist_ok=True)
+        if compile_firmware:
+            progress26.recompile(base, ws, ref)
+        progress26.check_kernel(ws / "progress", original, lab)
+        original = ws / "progress"
     if compile_firmware:
         ws.mkdir(parents=True, exist_ok=True)
-        fw.firmware(ws, ref, uefi, lab / "UniXNU", trial_uefi=zorn)
+        fw.firmware(ws, ref, uefi, lab / "UniXNU", trial_uefi=zorn, trial_revision=revision)
     arch = ws / "uefi/Build/nx721jPkg/DEBUG_CLANGPDB"
     nx = runpy.run_path(str(uefi / "scripts/nx721j_embedded.py"))
     with tempfile.TemporaryDirectory(dir=target.parent) as tmpdir:
@@ -301,7 +353,7 @@ def build(base, ws, target, compile_firmware):
             "--timeout",
             "0",
             "--title",
-            TITLE,
+            menu_title,
             *("--kernel-arg=" + s for s in package26.ARGS.split()),
         )
         fd = dest / "firmware/SILICIUM_UEFI.fd"
@@ -317,16 +369,37 @@ def build(base, ws, target, compile_firmware):
             cd,
             tmp,
             firmware=dest / "firmware",
-            trial={"adt_digest": sha(adt), "core": ws / "core", "props": props},
+            trial={"adt_digest": sha(adt), "core": ws / "core", "props": props, "revision": revision},
         )
-        for key in ("kernel", "components", "trust", "root_sha256", "root_uuid", "args"):
+        if revision in ("R5", "R6", "R7", "R8", "R9", "R10"):
+            diagnostic = read(original / "linked/build-manifest.json")
+            import entry26
+            require(info["kernel"] == entry26.expected(previous["kernel"],diagnostic,original,revision),
+                    "Diagnostic kernel contract")
+            shutil.copyfile(original / "objects.json", checks / "objects.json")
+            shutil.copyfile(original / "linked/build-manifest.json", checks / "kernel.json")
+            if revision == "R10":
+                # Preserve the bundle index needed by the offline UFS decoder.
+                bundles = base / "Z60U-output/NX721J-23G90-R9B/checks/staging.json"
+                require(sha(bundles) == "4103b1f6f2d4c58445e20881529e81d120937175db8001b671859818a07c8b3c",
+                        "R10 app catalog drift")
+                shutil.copyfile(bundles, checks / "staging.json")
+        else:
+            require(info["kernel"] == previous["kernel"], "Trial kernel identity drift")
+        for key in ("components", "trust", "root_sha256", "root_uuid"):
             require(info[key] == previous[key], "Trial identity drift: " + key)
+        require(info["args"] == package26.ARGS, "Trial boot arguments drift")
+        require(
+            normal_boot_args(info["args"]) == normal_boot_args(previous["args"]),
+            "Trial baseline boot arguments drift",
+        )
         require(
             info["fat_members"][tc.name] == previous["fat_members"][tc.name]
             and info["boot_sha256"] != previous["boot_sha256"],
             "Trust bundle or freshness",
         )
         info.update(
+            trial_revision=revision,
             private_single_use=True,
             return_policy_seconds=8,
             loader_failure_hold_seconds=8,
@@ -337,6 +410,10 @@ def build(base, ws, target, compile_firmware):
             root_installed_on_device="verified before R2",
             recovery_prearmed_on_device="requires fresh check before trial",
         )
+        if revision in ("R6", "R7", "R8", "R9", "R10"):
+            obj = read(checks / "objects.json")
+            info["trace"] = {key: obj[key] for key in
+                             ("trial_id", "relative_lba", "absolute_lba", "block_count", "block_size", "preflight")}
         store(folder / "verified.json", info)
         driver = ws / "core/drivers/DarwinBoot/DarwinBootPkg/Driver"
         call(
@@ -413,7 +490,7 @@ def build(base, ws, target, compile_firmware):
         (folder_out / "boot.img").chmod(0o600)
         require(not target.exists(), "Output exists")
         dest.rename(target)
-        print("PASS private single-use 23G90 R3", info["boot_bytes"], info["boot_sha256"])
+        print("PASS private single-use 23G90", revision, info["boot_bytes"], info["boot_sha256"])
 
 
 if __name__ == "__main__":

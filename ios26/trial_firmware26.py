@@ -96,7 +96,8 @@ def watchdog(zorn, pkg):
     once(main, "HorizontalResolution < 728", "HorizontalResolution < 776")
 
 
-def diagnostics(loader):
+def diagnostics(loader, revision):
+    require(revision in ("R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10"), "Unsupported trial revision")
     # Preserve the actual selector, PAC checks, and all error returns.
     # Only record states, never random data or PAC pointers.
     pac = loader / "DarwinPac.h"
@@ -160,8 +161,8 @@ STATIC VOID DarwinPacReadKeys""",
     once(
         c,
         "  UINTN ZapSlot = 0;",
-        """  NxOwned = TRUE;
-  DiagDraw (L"NX R3: WINDOW ALLOCATED", 0);
+        f"""  NxOwned = TRUE;
+  DiagDraw (L"NX {revision}: WINDOW ALLOCATED", 0);
   UINTN ZapSlot = 0;""",
     )
     once(
@@ -174,7 +175,7 @@ STATIC VOID DarwinPacReadKeys""",
         '  Stage = L"firmware memory map";',
         """  {
     CHAR16 Ready[96];
-    UnicodeSPrint(Ready, sizeof(Ready), L"NX R3: %u MiB PAC OK", (UINT32)(WindowSize >> 20));
+    UnicodeSPrint(Ready, sizeof(Ready), L"NX @REV@: %u MiB PAC OK", (UINT32)(WindowSize >> 20));
     DiagDraw(Ready, 0);
     UnicodeSPrint(Ready, sizeof(Ready), L"RNG=%s RNDR=%s", mNxRng, mNxRndr);
     DiagDraw(Ready, 2);
@@ -182,13 +183,13 @@ STATIC VOID DarwinPacReadKeys""",
     DiagDraw(Ready, 3);
     gBS->Stall(1500000);
   }
-  Stage = L"firmware memory map";""",
+  Stage = L"firmware memory map";""".replace("@REV@", revision),
     )
     once(
         c,
         "  DiagDraw(Failure, 0);\n  return Status;",
-        """  DiagDraw(Failure, 0);
-  UnicodeSPrint(Failure, sizeof(Failure), L"R3 own=%u MB trial=%u",
+        f"""  DiagDraw(Failure, 0);
+  UnicodeSPrint(Failure, sizeof(Failure), L"{revision} own=%u MB trial=%u",
     NxOwned ? (UINT32)(WindowSize >> 20) : 0U, (UINT32)NxTrial);
   DiagDraw(Failure, 2);
   UnicodeSPrint(Failure, sizeof(Failure), L"RNG=%s RNDR=%s", mNxRng, mNxRndr);
@@ -201,7 +202,7 @@ STATIC VOID DarwinPacReadKeys""",
     )
 
 
-def stage(ws, staged, core, ref, zorn):
+def stage(ws, staged, core, ref, zorn, revision="R3"):
     require(fw.revision(zorn) == K80_UEFI, "Reference UEFI changed")
     for repo in (ref, zorn):
         fw.call("git", "-C", repo, "diff", "--quiet", "HEAD", "--")
@@ -210,4 +211,8 @@ def stage(ws, staged, core, ref, zorn):
     tools["stage_patched_unixnu_pkg"](core, staged / "package")
     install_rng(ws, pkg)
     watchdog(zorn, pkg)
-    diagnostics(staged / "drivers/DarwinBoot/DarwinBootPkg/Driver")
+    diagnostics(staged / "drivers/DarwinBoot/DarwinBootPkg/Driver",
+                "R10" if revision == "R10-host" else revision)
+    if revision == "R10-host":
+        import fileset26
+        fileset26.stage(staged / "drivers/DarwinBoot/DarwinBootPkg/Driver")

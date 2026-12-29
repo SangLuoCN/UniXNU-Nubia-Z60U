@@ -59,6 +59,9 @@ def compile_board(ref, cache, lab, snapshots, jobs=6, root=None):
     overrides["ZornUiSceneService269.cpp"] = platform26.touch_observers(
         ref, dest, overrides["ZornUfsOwner26.cpp"]
     )
+    import target_assets26
+
+    board_inc = target_assets26.gpu_sources(ref, lab)
     subset = []
     for u in orig["units"]:
         name = Path(u["source"]).name
@@ -82,6 +85,10 @@ def compile_board(ref, cache, lab, snapshots, jobs=6, root=None):
             u["output"] = "1305-NX721JTouch26.cpo"
         if name in overrides:
             u["source"] = str(overrides[name])
+        u["includes"] = [
+            str(board_inc) if i == "$REPO/native/ios26/board/include" else i
+            for i in u.get("includes", [])
+        ]
         subset.append(u)
     require(sum(u["source"] == str(ufs) for u in subset) == 1, "No UFS core")
     manifest = dest / "nx-board-compile.json"
@@ -92,21 +99,7 @@ def compile_board(ref, cache, lab, snapshots, jobs=6, root=None):
         require(Path(name).name == name and name.endswith((".o", ".cpo")), "Invalid board object")
         (dest / "board-objs" / name).unlink(missing_ok=True)
     (dest / "nx-geometry.json").write_text(json.dumps(geom, indent=2) + "\n")
-    gpu = lab / "firmware/gpu"
-    if gpu.is_dir():
-        from firmware26 import sha
-
-        expected = json.loads((ref / "native/gpu-owned/firmware-pins.json").read_text())
-        for component in expected.values():
-            binary = gpu / Path(component["path"]).name
-            require(
-                binary.is_file()
-                and binary.stat().st_size == component["bytes"]
-                and sha(binary) == component["sha256"],
-                f"GPU firmware revision mismatch: {binary.name}",
-            )
-    else:
-        gpu = lab / "linux-firmware/gpu"
+    gpu = target_assets26.select(ref, lab) / "gpu"
     stage = k["stage_board"]
     stage.__globals__["BOARD_MANIFEST"] = manifest
     stage(up, dest, lab / "UniXNU", k["detect_sdk"](None), jobs, gpu, gen_dev_dir=inc)

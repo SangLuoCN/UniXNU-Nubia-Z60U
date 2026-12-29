@@ -99,7 +99,9 @@ def reference_headers(ref, lab):
     dest = lab / "kernel"
     k = runpy.run_path(str(ref / "scripts/build-zorn-ios26-kernel.py"))
     k["generate_audio_hal_header"](dest)
-    k["generate_gpu_fw_headers"](lab / "linux-firmware/gpu", dest)
+    import target_assets26
+
+    target_assets26.xnu_headers(ref, lab)
 
 
 def media(ref, lab, cache, ipsw):

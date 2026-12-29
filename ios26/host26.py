@@ -145,6 +145,10 @@ def verify_host(ref, lab, out, snapshots, uefi):
 
         host_tests26.readback(tmp)
         host_tests26.shim_size(uefi)
+        if (lab / "firmware/origin.json").exists():
+            import target_assets26
+
+            target_assets26.selftest(ref, lab, tmp)
         if (lab / "kernel/nx-geometry.json").exists():
             host_tests26.check_objects(lab)
     print("PASS host-only checks; no boot image or live device tested")
@@ -243,6 +247,7 @@ def main():
             "install",
             "common",
             "board",
+            "oem-xnu",
             "audio",
             "libraries",
             "supplicant",
@@ -346,6 +351,19 @@ def main():
             a.receipt and a.trusted_key, "A signed receipt and independent public key are required"
         )
         root26.verify_policy(ref, lab, out / "root/ios26-root.hfsx", snapshots, a.receipt, a.trusted_key)
+    elif a.stage == "oem-xnu":
+        import target_assets26
+
+        target_assets26.xnu_headers(ref, lab)
+        result = common26.check_objects(ref, cache, lab / "kernel")
+        fw.require(
+            all(result["objects"].values())
+            and not any("error:" in x and "linker command failed" not in x for x in result["errors"]),
+            "XNU object failure",
+        )
+        if result["make_exit"]:
+            fw.require(any("Undefined symbols" in e for e in result["errors"]), "Unexpected make failure")
+            print("XNU objects only. Use link-audit to check the external driver link.")
     elif a.stage == "board":
         root = out / "root/ios26-root.hfsx"
         board26.compile_board(ref, cache, lab, snapshots, root=root if root.exists() else None)

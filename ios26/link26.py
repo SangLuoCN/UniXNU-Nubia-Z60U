@@ -74,19 +74,11 @@ def current_inputs(ref, lab, out, snapshots):
     require(
         expected == actual and all((board / f).stat().st_size for f in expected), "Incomplete board build"
     )
-    gpu = lab / "firmware/gpu"
-    for record in json.loads((ref / "native/gpu-owned/firmware-pins.json").read_text()).values():
-        binary = gpu / Path(record["path"]).name
-        require(
-            binary.is_file() and sha(binary) == record["sha256"],
-            "Missing or wrong GPU firmware: " + binary.name,
-        )
-    iris = lab / "firmware/iris/vpu33_4v.mbn"
-    require(
-        iris.is_file()
-        and sha(iris) == "46b7c0b75a46174ecf07ca073e224cf1fb75a0fda92b29b45a874f1f0b6c407e",
-        "Missing or wrong Iris firmware",
-    )
+    import target_assets26
+
+    target_assets26.verify_objects(ref, lab)
+    fw = target_assets26.select(ref, lab)
+    iris = fw / "iris" / target_assets26.IRIS
     require(
         iris.read_bytes() in (kernel / "qcom-iris-objs/zorn_iris_fw.o").read_bytes(),
         "Iris input mismatch",

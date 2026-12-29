@@ -23,10 +23,9 @@ def rebuild(stage, lab, cache):
         pins = json.loads(k["UPSTREAMS_FILE"].read_text())["upstreams"]
         up = sources.fetch(cache, pins)
         c, cpp = k["write_synthetic_recipes"](up, dest, k["detect_sdk"](None))
-        # The reference script verifies its own image and stops before embedding a mismatch.
-        image = lab / "firmware/iris/vpu33_4v.mbn"
-        require(image.is_file(), "Missing matched Iris firmware")
-        k["stage_iris"](dest, c, cpp, image)
+        import target_assets26
+
+        target_assets26.iris(ref, lab, k, dest, c, cpp)
     elif stage == "metal":
         pins = json.loads((core / "scripts/data/adreno-compiler-inputs.json").read_text())["mesa"]
         require(revision(lab / "mesa/src") == pins["commit"], "Mesa source revision")
@@ -93,7 +92,13 @@ def collect(lab, out):
         "policy-regression.log",
         "production-link.log",
         "root-current.log",
-        "iris-current.log",
+        "oem/extract.log",
+        "oem/ipsw-inputs.log",
+        "oem/board-inputs.json",
+        "oem/iris.log",
+        "oem/board.log",
+        "oem-objects.json",
+        "firmware/origin.json",
         "kernel-abi.json",
         "wifi-inputs.json",
         "wifi-full.log",
@@ -138,6 +143,21 @@ def collect(lab, out):
             "units"
         ]
     )
+    # These files stay local alongside the other user-supplied build inputs.
+    import oem26
+
+    pack = lab / "firmware"
+    oem26.check_pack(pack)
+    folder = out / "NX721J-OEM"
+    folder.mkdir(exist_ok=True)
+    for name in oem26.PROFILE["files"]:
+        dst = folder / name
+        dst.parent.mkdir(exist_ok=True)
+        if not dst.exists():
+            shutil.copyfile(pack / name, dst)
+        require(sha(dst) == sha(pack / name), "Firmware copy mismatch: " + name)
+    shutil.copyfile(pack / "origin.json", folder / "origin.json")
+    oem26.check_pack(folder)
     record = {
         "target": "NX721J",
         "os": sources.PROFILE,
@@ -151,6 +171,10 @@ def collect(lab, out):
         "selected_board_units": len(units),
         "missing_board_objects": missing,
         "goodix_bus_connected": False,
+        "firmware_provenance": "NX721J-OEM/origin.json",
+        "firmware_bundle_verified": True,
+        "hardware_pas_verified": False,
+        "scm_version_confirmed": False,
         "linker_warnings": sorted(
             set(re.findall(r"ld: warning: (.*)", errors.replace(str(lab.parent.parent), "$WORK")))
         ),

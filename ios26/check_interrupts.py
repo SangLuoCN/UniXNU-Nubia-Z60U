@@ -54,6 +54,6 @@ def check(data, ref):
         if not p["interrupts"] or len(p["interrupts"]) % 12:
             raise ValueError("Invalid GIC specifier length at " + path)
         result[path] = len(p["interrupts"]) // 12
-    if result != {"/arm-io/timer": 4, "/arm-io/ufshc": 1}:
+    if result != {"/arm-io/timer": 4, "/arm-io/ufshc": 1, "/arm-io/gpu": 1, "/arm-io/gmu": 2}:
         raise ValueError("Unexpected NX721J interrupt consumers")
     return result

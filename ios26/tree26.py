@@ -9,6 +9,7 @@ from pathlib import Path
 
 import check_gic
 import check_interrupts
+import media_dt26
 from firmware26 import require
 from geometry26 import geometry
 
@@ -65,6 +66,13 @@ def board_tree(ref, bound=None):
         ],
     )
     arm[1].append(k["parse_adt"](smmu)[0])
+    for dev in ("gpu", "gmu"):
+        values = media_dt26.props(dev, options.arm_io_base)
+        arm[1].append(k["parse_adt"](hw["node"](dev, list(values.items())))[0])
+    # Only the compatible string in the actual NX721J base DTB. No claim
+    # of an SCM interface version not explicitly described by that input.
+    scm = hw["node"]("qcom_scm", [("compatible", b"qcom,scm\0")])
+    tree[1].append(k["parse_adt"](hw["node"]("firmware", [], [scm]))[0])
     if bound is not None:
         require(bound["root_bound"], "Cannot use unbound root geometry")
         chosen = k["find_node"](tree, "/chosen")[0]
@@ -118,6 +126,17 @@ def verify(ref, blob, header=None):
     # Mirror the coverage test used by ZornRootStartup26. The kernel
     # additionally checks the real IODeviceMemory descriptors at runtime.
     _, base, span = struct.unpack("<QQQ", t["/arm-io"]["ranges"])
+    require(t["/firmware/qcom_scm"]["compatible"] == b"qcom,scm\0", "Unexpected SCM revision")
+    for dev in ("gpu", "gmu"):
+        node = t["/arm-io/" + dev]
+        require(
+            all(node.get(k) == v for k, v in media_dt26.props(dev, base).items()),
+            "Invalid GPU resource " + dev,
+        )
+        require(
+            all(pos + width <= span for pos, width in struct.iter_unpack("<QQ", node["reg"])),
+            "Bus bounds",
+        )
     for name, start, size in [("ufshc", 0x1D84000, 0x3000), ("apps-smmu", 0x15000000, 0xD0000)]:
         pairs = list(struct.iter_unpack("<QQ", t["/arm-io/" + name]["reg"]))
         require(

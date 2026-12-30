@@ -187,8 +187,16 @@ def verified_libs(ref, lab):
     print("PASS VerifiedRoot and mbedTLS library units", len(src))
 
 
-def link_audit(ref, lab, *, output=None, snapshots=None, trace=None, capture=False, target_trust=None):
+def link_audit(ref, lab, *, output=None, snapshots=None, trace=None, capture=False, target_trust=None, no_timeout=False, migration_resume=False, touch_gpio=False, metal_mount=False, gpu_prepare=False, iphone_display=False, buddy=None, isolated_seed=None, ram_trace=False, k80_identity=False):
     """Invoke the reference linker in an isolated directory on existing objects."""
+    require(not metal_mount or (migration_resume and touch_gpio and capture=="R10"),
+            "Metal mount repair requires explicit R10 device integration")
+    require(not gpu_prepare or metal_mount,"GPU preparation requires repaired plugin mount")
+    require(not k80_identity or ram_trace,"K80 profile requires RAM2 trace")
+    require(not ram_trace or ((isolated_seed or (k80_identity and not buddy and migration_resume and metal_mount)) and no_timeout), "RAM trace profile mismatch")
+    require(not isolated_seed or (not buddy and iphone_display and capture=="R10"), "Conflicting Data profiles")
+    require(not buddy or iphone_display, "Buddy profile requires the R10 phone display build")
+    require(not iphone_display or gpu_prepare,"iPhone display requires the measured device profile")
     import tempfile
 
     require(revision(ref) == sources.K80, "Unexpected K80 source")
@@ -199,7 +207,10 @@ def link_audit(ref, lab, *, output=None, snapshots=None, trace=None, capture=Fal
 
     if output is not None:
         geom = link26.current_inputs(ref, lab, output, snapshots)
-    scratch_root = lab
+    scratch_root = trace.resolve() if migration_resume else lab
+    if migration_resume:
+        require(no_timeout and capture == "R10" and trace is not None, "Migration mode needs explicit R10 unlimited build")
+        require(trace.resolve().is_relative_to((lab / "r10-migration1").resolve()), "Migration build must stay in its isolated internal workspace")
     if target_trust is not None:
         require(trace is not None and trace.resolve().is_relative_to(lab.resolve() / "r11"),
                 "expected private native link directory")
@@ -226,8 +237,22 @@ def link_audit(ref, lab, *, output=None, snapshots=None, trace=None, capture=Fal
             if group == "obj26":
                 import subprocess
 
-                copy_options = "-cR" if src.stat().st_dev == dest.stat().st_dev else "-R"
-                subprocess.run(["cp", copy_options, str(src), str(target)], check=True)
+                if migration_resume:
+                    # Link only needs these regular XNU objects and three metadata files.
+                    # Avoid copying generated headers and compiler intermediates to a nearly full disk.
+                    objroot = src / "DEVELOPMENT_ARM64_ZORN"
+                    required = [Path(p) for p in (objroot / "link.filelist").read_text().splitlines() if p.strip()]
+                    required += [objroot / n for n in ("lastkerneldataconst.o", "lastkernelconstructor.o",
+                                  "nonlto.o", "version.o", "all-alias.exp", "symbolsets.plist", "link.filelist")]
+                    for item in set(required):
+                        require(item.is_file() and not item.is_symlink() and item.resolve().is_relative_to(src.resolve()),
+                                "Foreign XNU link input")
+                        copied = target / item.resolve().relative_to(src.resolve())
+                        copied.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(item, copied)
+                else:
+                    copy_options = "-cR" if src.stat().st_dev == dest.stat().st_dev else "-R"
+                    subprocess.run(["cp", copy_options, str(src), str(target)], check=True)
                 filelist = target / "DEVELOPMENT_ARM64_ZORN/link.filelist"
                 paths = [Path(p) for p in filelist.read_text().splitlines() if p.strip()]
                 local = [target / p.resolve().relative_to(src.resolve()) for p in paths]
@@ -241,7 +266,12 @@ def link_audit(ref, lab, *, output=None, snapshots=None, trace=None, capture=Fal
                 for item in src.iterdir():
                     if item.suffix in (".o", ".cpo", ".a") and item.is_file():
                         require(item.resolve().is_relative_to(src), "Foreign object")
-                        shutil.copyfile(item, target / item.name)
+                        if item.stat().st_size >= 64 << 20 and item.stat().st_dev == dest.stat().st_dev:
+                            import subprocess
+
+                            subprocess.run(["cp", "-c", str(item), str(target / item.name)], check=True)
+                        else:
+                            shutil.copyfile(item, target / item.name)
         import root26
 
         receipts = link26.retain_receipts(kernel, dest)
@@ -272,7 +302,42 @@ def link_audit(ref, lab, *, output=None, snapshots=None, trace=None, capture=Fal
             else:
                 import progress26
             require(output is not None, "Diagnostic relink needs original verified inputs")
-            progress26.compile_trace(kernel, dest, trace)
+            if migration_resume:
+                import migration26
+
+                if metal_mount:
+                    import metal_mount26
+                    metal_mount26.compile_trace(kernel, dest, trace, buddy=buddy, isolated=bool(isolated_seed), ram_trace=ram_trace,k80_identity=k80_identity)
+                else:
+                    migration26.compile_trace(kernel, dest, trace)
+            else:
+                progress26.compile_trace(kernel, dest, trace)
+        if no_timeout:
+            require(capture == "R10" and trace is not None, "Unlimited mode requires R10 diagnostics")
+            import timeout26
+
+            timeout26.compile_trial(ref, kernel, dest, trace)
+        if touch_gpio:
+            require(migration_resume and trace is not None, "Touch runtime requires explicit migration build")
+            import touch_gpio26
+
+            touch_gpio26.compile_touch(kernel, dest, trace, height_fill=iphone_display)
+        if gpu_prepare:
+            import gpu_prepare26
+            gpu_prepare26.stage_objects(kernel,dest,trace,ram_trace=ram_trace,k80_identity=k80_identity)
+        if iphone_display:
+            import iphone_display26
+            iphone_display26.compile_display(kernel,dest,trace)
+        if ram_trace and not isolated_seed:
+            import resume_cow26
+            resume_cow26.compile_media(dest,trace)
+            import live_cdc26
+            live_cdc26.compile_usb(kernel,dest,trace)
+            import desktop10
+            desktop10.bundle(trace,dest,receipts)
+        if isolated_seed:
+            import setup_ram26
+            setup_ram26.compile_media(dest, trace, isolated_seed, ram_trace=ram_trace)
         link26.configure_linker(k["stage_link"])
         try:
             k["stage_link"](dest, k["detect_sdk"](None))

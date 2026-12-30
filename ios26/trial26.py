@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 
 import check_interrupts
+import k80_identity26 as k80
 import firmware26 as fw
 import package26
 import sources
@@ -25,8 +26,30 @@ HERE = Path(__file__).resolve().parent
 MODE1 = struct.pack("<8sII", b"ZORNGHWD", 1, 0xFFFFFFFE)
 
 
-def normal_boot_args(value):
-    """Remove the one K80 cache-development switch for baseline comparison."""
+def normal_boot_args(value, no_timeout=False, gpu_prepare=False, surface_sync=False, isolated=False, ram_trace=False):
+    """Normalize explicitly audited trial options for the R2 comparison."""
+    if ram_trace:
+        if not isolated:
+            import p0_26
+            value=p0_26.strip_verified(value)
+        from ram_trace26 import FLAG
+        require(value.split().count(FLAG)==1, "Trace selector count")
+        value = " ".join(t for t in value.split() if t != FLAG)
+        if not isolated:
+            from resume_cow26 import ARG
+            require(value.split().count(ARG)==1 and "zorn26_data_write" not in value,"COW argument conflict")
+            value=value.replace(ARG,"zorn26_data_write=1")
+    if isolated:
+        from setup_ram26 import SELECTOR
+        require(value.split().count(SELECTOR)==1 and "zorn26_data_write" not in value,
+                "Ambiguous Data arguments")
+        value=value.replace(SELECTOR,"zorn26_data_write=1")
+    if gpu_prepare:
+        value = " ".join(t for t in value.split() if t not in ("nx721j-gpu-prepare=1","zorn26_owned_clocks=1"))
+    if surface_sync:
+        value = " ".join(t for t in value.split() if t != package26.SURFACE_SYNC_ARG)
+    if no_timeout:
+        value = value.replace("zorn26_trial_seconds=0", "zorn26_trial_seconds=300")
     return " ".join(
         token for token in value.split()
         if token.partition("=")[0] != "launchd_unsecure_cache"
@@ -46,7 +69,7 @@ def store(p, data):
     p.write_text(json.dumps(data, indent=2) + "\n")
 
 
-def validate_menu(menu, primary, backup, revision="R3"):
+def validate_menu(menu, primary, backup, revision="R3", no_timeout=False, gpu_prepare=False, surface_sync=False, isolated=False, ram_trace=False):
     require(
         menu["boot"]
         == {
@@ -60,7 +83,7 @@ def validate_menu(menu, primary, backup, revision="R3"):
         and menu["entry"][0]["title"] == title(revision)
         and menu["entry"][0]["id"] == "xnu"
         and menu["entry"][0]["type"] == "xnu"
-        and menu["entry"][0]["args"] == package26.ARGS,
+        and menu["entry"][0]["args"] == package26.boot_args(no_timeout,gpu_prepare,surface_sync,isolated,ram_trace),
         "Unexpected one-attempt policy",
     )
     for sector in (primary, backup):
@@ -69,7 +92,7 @@ def validate_menu(menu, primary, backup, revision="R3"):
         )
 
 
-def verified_properties(ref, lab, original):
+def verified_properties(ref, lab, original, *, network_identity=False, ui_identity=False, k80_identity=False):
     """Translate only corroborated properties, no foreign DRAM, fuse or panel state."""
     reader = runpy.run_path(str(ref / "scripts/build-zorn-ios26-adt.py"))
     old = check_interrupts.nodes(original, ref)
@@ -112,11 +135,30 @@ def verified_properties(ref, lab, original):
         and model["/product"]["artwork-device-idiom"] == b"phone\0",
         "Display contract mismatch",
     )
-    return {
+    props = {
         "/chosen": {"zorn,ddr-device-type": struct.pack("<I", 8), "display-scale": struct.pack("<I", 3)},
         "/product": {"artwork-scale-factor": struct.pack("<I", 3), "artwork-device-idiom": b"phone\0"},
         "/arm-io/ufshc": {"reg-names": b"".join(n.encode("ascii") + b"\0" for n in names)},
     }
+    if network_identity:
+        import network_identity26
+
+        geometry = read(lab / "bound-root/device-geometry.json")
+        props["/chosen"].update(network_identity26.properties(ref, geometry))
+    if ui_identity:
+        import ui_identity26
+
+        props["/"] = ui_identity26.properties(ref)
+        for path, extra in ui_identity26.layout_properties(ref).items():
+            props.setdefault(path, {}).update(extra)
+    if k80_identity:
+        require(network_identity and ui_identity, "K80 platform requires a complete NX721J phone profile")
+        k80.extend(ref,props)
+        import p0_26
+        if p0_26.handoff():
+            import scanout_handoff26
+            scanout_handoff26.reserve(props["/chosen"])
+    return props
 
 
 def trial_tree(ref, g, props):
@@ -124,9 +166,29 @@ def trial_tree(ref, g, props):
     raw = tree26.board_tree(ref, g, single_use=True)
     tree, end = api["parse_adt"](raw)
     require(end == len(raw), "Invalid trial ADT")
+    if "/" in props:
+        import ui_identity26
+
+        ui_identity26.check_layout(ref, props)
     for path, extra in props.items():
-        fields = api["find_node"](tree, path)[0]
-        require(set(dict(fields)).isdisjoint(extra), "Unexpected duplicate property")
+        node = api["find_node"](tree, path)
+        if node is None:
+            import ui_identity26
+
+            require(path == "/buttons" and "/" in props
+                    and extra == ui_identity26.BUTTON_PROPERTIES, "Unexpected new UI node")
+            tree[1].append((list(extra.items()), []))
+            continue
+        fields = node[0]
+        if k80.selected(props):
+            k80.strip_original(path, fields)
+        if path == "/":
+            import ui_identity26
+
+            ui_identity26.check_properties(ref, extra, dict(fields))
+            fields[:] = [(key, value) for key, value in fields if key != "model"]
+        else:
+            require(set(dict(fields)).isdisjoint(extra), "Unexpected duplicate property")
         fields.extend(extra.items())
 
     def encode(n):
@@ -136,7 +198,7 @@ def trial_tree(ref, g, props):
 
 
 def validate_tree(ref, payload, original, expected, props):
-    # The existing properties, except the fresh OS seed, must remain identical.
+    # Validate additions and the explicit K80 UI model replacement independently.
     require(hashlib.sha256(payload).hexdigest() == expected, "Unexpected generated ADT")
     old = check_interrupts.nodes(original, ref)
     current = check_interrupts.nodes(payload, ref)
@@ -144,7 +206,30 @@ def validate_tree(ref, payload, original, expected, props):
     data = current["/chosen"].pop("houji,pac-entropy", b"")
     seed = current["/chosen"].pop("random-seed", b"")
     prior = old["/chosen"].pop("random-seed")
+    if k80.selected(props):
+        k80.restore_original(ref,current,old)
+    if "/" in props:
+        import ui_identity26
+
+        ui_identity26.check_layout(ref, props)
     for path, extra in props.items():
+        if path == "/":
+            import ui_identity26
+
+            ui_identity26.check_properties(ref, extra, old[""])
+            require(all(current[""].pop(name, None) == value for name, value in extra.items()),
+                    "UI identity mismatch")
+            current[""]["model"] = old[""]["model"]
+            if k80.selected(props):
+                current[""]["compatible"] = old[""]["compatible"]
+            continue
+        if path not in old:
+            import ui_identity26
+
+            require(path == "/buttons" and "/" in props
+                    and extra == ui_identity26.BUTTON_PROPERTIES
+                    and current.pop(path, None) == extra, "Unexpected phone UI node")
+            continue
         for name, value in extra.items():
             require(
                 name not in old[path] and current[path].pop(name, None) == value,
@@ -236,6 +321,11 @@ def firmware_check(arch, ws, ref, zorn, nx, firmware, *, fileset=False):
                 == sha(ref / "patches/ios26-from-scratch/uefi/darwinboot26/DarwinBootPkg/Driver" / fname),
                 "Original verification logic changed",
             )
+    import p0_26
+    display_proof={}
+    if p0_26.handoff():
+        import scanout_handoff26
+        display_proof['display_handoff']=scanout_handoff26.verify_build(ws,arch)
     policy = ws / "core/package/UniXNUPkg/Library/UniXNULib/ReturnPolicy.h"
     require(
         sha(policy) == sha(ref / "patches/ios26-from-scratch/uefi/unixnu-return-policy/ReturnPolicy.h"),
@@ -243,6 +333,7 @@ def firmware_check(arch, ws, ref, zorn, nx, firmware, *, fileset=False):
     )
     require(fw.revision(zorn) == uefi_trial.K80_UEFI, "UEFI source changed")
     return {
+        **display_proof,
         "components": hashes,
         "rng_guid": rng,
         "rng_before_bds": True,
@@ -253,8 +344,24 @@ def firmware_check(arch, ws, ref, zorn, nx, firmware, *, fileset=False):
     }
 
 
-def build(base, ws, target, compile_firmware, revision="R3"):
+def build(base, ws, target, compile_firmware, revision="R3", no_timeout=False, network_identity=False, migration_resume=False, ui_identity=False, touch_gpio=False, metal_mount=False, gpu_prepare=False, surface_sync=False, iphone_display=False, buddy=None, isolated=False, ram_trace=False, k80_identity=False):
+    require(not k80_identity or (ram_trace and ui_identity and gpu_prepare and iphone_display),"K80 requires RAM2 diagnostics")
+    import p0_26
+    require(not ram_trace or ((isolated or (k80_identity and not buddy and revision=="R10" and metal_mount)) and no_timeout and surface_sync==(isolated or not p0_26.snapshot())),"Wrong trace profile")
+    require(not isolated or (revision=="R10" and not buddy and migration_resume and iphone_display
+                             and metal_mount and gpu_prepare), "Wrong isolated Data build")
+    require(not buddy or (revision == "R10" and iphone_display and metal_mount), "Wrong Buddy build")
     menu_title = title(revision)
+    require(not no_timeout or revision == "R10", "Unlimited mode requires R10")
+    require(not ui_identity or (revision == "R10" and migration_resume and network_identity),
+            "UI compatibility requires the retained R10 migration/network profile")
+    if ui_identity:
+        import ui_identity26
+        require(ui_identity26.SYSTEM_MODEL!=b'iPhone18,1\0' or iphone_display,
+                'The requested iPhone 17 Pro model requires its matching display object')
+    require(not surface_sync or (revision=="R10" and migration_resume and gpu_prepare),
+            "Surface sync requires the measured R10 GPU-tree comparison profile")
+    args = package26.boot_args(no_timeout,gpu_prepare,surface_sync,isolated,ram_trace)
     lab = base / ".local-build/nx26"
     original = base / "Z60U-output/NX721J-iOS26.6.2"
     r2 = base / "Z60U-output/NX721J-23G90-R2"
@@ -297,7 +404,49 @@ def build(base, ws, target, compile_firmware, revision="R3"):
         ws.mkdir(parents=True, exist_ok=True)
         if compile_firmware:
             progress26.recompile(base, ws, ref)
-        progress26.check_kernel(ws / "progress", original, lab)
+        progress26.check_kernel(ws / "progress", original, lab, **({"ram_trace": True} if ram_trace else {}))
+        if no_timeout:
+            import timeout26
+
+            timeout26.check_kernel(ref, lab, ws / "progress")
+        else:
+            require(not (ws / "progress/no-timeout.json").exists(), "Unlimited kernel requires explicit mode")
+        if migration_resume:
+            import migration26
+
+            migration26.check_kernel(base, ws / "progress")
+        else:
+            require(not (ws / "progress/migration-resume.json").exists(), "Migration kernel requires explicit mode")
+        if touch_gpio:
+            import touch_gpio26
+
+            require(ui_identity, "Touch runtime requires UI identity")
+            touch_gpio26.check_kernel(base, ws / "progress")
+        else:
+            require(not (ws / "progress/touch-gpio.json").exists(), "Touch runtime needs explicit mode")
+        if metal_mount:
+            import metal_mount26
+            require(migration_resume and touch_gpio,"Metal mount requires current device integration")
+            metal_mount26.check_kernel(base,ws/"progress")
+            import buddy26
+            buddy_receipt = buddy26.check(ref, ws / "progress", buddy)
+            import setup_ram26
+            ram_receipt = setup_ram26.check(ws / "progress", isolated,ram_trace)
+        else:
+            require(not (ws/"progress/metal-mount.json").exists(),"Metal mount repair requires explicit mode")
+        if gpu_prepare:
+            import gpu_prepare26
+            require(metal_mount,"GPU preparation requires repaired mount")
+            gpu_prepare26.check_kernel(base,ws/"progress")
+            platform_receipt=k80.check_kernel(base,ws/"progress",k80_identity)
+        else:
+            require(not (ws/"progress/gpu-prepare.json").exists(),"GPU preparation needs explicit mode")
+        if iphone_display:
+            import iphone_display26
+            require(ui_identity and gpu_prepare,'iPhone display requires the phone model profile')
+            iphone_display26.check_kernel(base,ws/'progress')
+        else:
+            require(not (ws/'progress/iphone-display.json').exists(),'iPhone geometry needs explicit profile')
         original = ws / "progress"
     if compile_firmware:
         ws.mkdir(parents=True, exist_ok=True)
@@ -316,23 +465,35 @@ def build(base, ws, target, compile_firmware, revision="R3"):
         receipt = firmware_check(arch, ws, ref, zorn, nx, dest / "firmware")
         store(checks / "firmware.json", receipt)
         cd = package26.get_hashes(lab, original, tmp)
+        desktop=ram_trace and not isolated
+        if desktop:
+            import desktop10
+            require(cd==previous['components'],'Prior component set mismatch')
+            cd=desktop10.check(original,cd)
+            shutil.copyfile(original/'desktop10.json',checks/'desktop10.json')
         package26.verify_link(lab, original, g, cd)
         folder = tmp / "session"
         folder.mkdir(mode=0o700)
         adt = folder / "kernel.macho.adt"
         baseline = (lab / "bound-root/kernel.macho.adt").read_bytes()
         require(baseline == (r2 / "boot/kernel.macho.adt").read_bytes(), "R2 tree mismatch")
-        props = verified_properties(ref, lab, baseline)
-        adt.write_bytes(trial_tree(ref, g, props))
-        validate_tree(ref, adt.read_bytes(), baseline, sha(adt), props)
-        other = trial_tree(ref, g, props)
+        props = verified_properties(ref, lab, baseline, network_identity=network_identity, ui_identity=ui_identity,k80_identity=k80_identity)
+        if gpu_prepare:
+            import gpu_prepare26
+            make_tree,check_tree=gpu_prepare26.make_tree,gpu_prepare26.validate_tree
+        else:
+            make_tree,check_tree=trial_tree,validate_tree
+        adt.write_bytes(make_tree(ref, g, props))
+        check_tree(ref, adt.read_bytes(), baseline, sha(adt), props)
+        other = make_tree(ref, g, props)
         a, b = [check_interrupts.nodes(x, ref)["/chosen"] for x in (adt.read_bytes(), other)]
         require(
             all(a[prop] != b[prop] for prop in ("random-seed", "houji,pac-entropy")),
             "Reused random inputs",
         )
         tc = folder / "kernel.macho.trustcache"
-        shutil.copyfile(r2 / "boot" / tc.name, tc)
+        if desktop:desktop10.cache(original,cd,tc)
+        else:shutil.copyfile(r2 / "boot" / tc.name, tc)
         fat = folder / "payload.img"
         call(
             sys.executable,
@@ -354,7 +515,7 @@ def build(base, ws, target, compile_firmware, revision="R3"):
             "0",
             "--title",
             menu_title,
-            *("--kernel-arg=" + s for s in package26.ARGS.split()),
+            *("--kernel-arg=" + s for s in args.split()),
         )
         fd = dest / "firmware/SILICIUM_UEFI.fd"
         img = folder / "boot.img"
@@ -370,11 +531,12 @@ def build(base, ws, target, compile_firmware, revision="R3"):
             tmp,
             firmware=dest / "firmware",
             trial={"adt_digest": sha(adt), "core": ws / "core", "props": props, "revision": revision},
+            no_timeout=no_timeout,gpu_prepare=gpu_prepare,surface_sync=surface_sync,isolated=isolated,ram_trace=ram_trace,
         )
         if revision in ("R5", "R6", "R7", "R8", "R9", "R10"):
             diagnostic = read(original / "linked/build-manifest.json")
             import entry26
-            require(info["kernel"] == entry26.expected(previous["kernel"],diagnostic,original,revision),
+            require(info["kernel"] == entry26.expected(previous["kernel"],diagnostic,original,revision,isolated),
                     "Diagnostic kernel contract")
             shutil.copyfile(original / "objects.json", checks / "objects.json")
             shutil.copyfile(original / "linked/build-manifest.json", checks / "kernel.json")
@@ -387,14 +549,15 @@ def build(base, ws, target, compile_firmware, revision="R3"):
         else:
             require(info["kernel"] == previous["kernel"], "Trial kernel identity drift")
         for key in ("components", "trust", "root_sha256", "root_uuid"):
-            require(info[key] == previous[key], "Trial identity drift: " + key)
-        require(info["args"] == package26.ARGS, "Trial boot arguments drift")
+            expected=cd if desktop and key=='components' else previous[key]
+            require(info[key] == expected, "Trial identity drift: " + key)
+        require(info["args"] == args, "Trial boot arguments drift")
         require(
-            normal_boot_args(info["args"]) == normal_boot_args(previous["args"]),
+            normal_boot_args(info["args"], no_timeout,gpu_prepare,surface_sync,isolated,ram_trace) == normal_boot_args(previous["args"]),
             "Trial baseline boot arguments drift",
         )
         require(
-            info["fat_members"][tc.name] == previous["fat_members"][tc.name]
+            info["fat_members"][tc.name] == (sha(tc) if desktop else previous["fat_members"][tc.name])
             and info["boot_sha256"] != previous["boot_sha256"],
             "Trust bundle or freshness",
         )
@@ -404,13 +567,61 @@ def build(base, ws, target, compile_firmware, revision="R3"):
             return_policy_seconds=8,
             loader_failure_hold_seconds=8,
             early_watchdog_seconds=[60, 65],
-            kernel_trial_seconds=300,
+            kernel_trial_seconds=0 if no_timeout else 300,
+            kernel_trial_timeout_disabled=no_timeout,
             efi_rng_provider="EDK II Arm RngDxe",
             boot_local_entropy=True,
             root_installed_on_device="verified before R2",
             recovery_prearmed_on_device="requires fresh check before trial",
         )
+        if ram_trace:
+            import ram_trace26 as rt
+            info["ram_trace"] = rt.check(original)
+            require(info["ram_trace"]["profile"] == rt.profile_name(isolated,k80_identity),"Window binding mismatch")
+            if k80_identity:
+                info["k80_identity"] = platform_receipt
+                store(checks/"k80-identity.json",platform_receipt)
+            store(checks/"ram-trace.json",info["ram_trace"])
+            if not isolated:
+                import resume_cow26
+                info["populated_cow"]=resume_cow26.check(original)
+                store(checks/"populated-cow.json",info["populated_cow"])
+        if isolated:
+            info.update(isolated_data=True,skip_setup=True,data_ramdisk_sha256=ram_receipt["data_seed"]["encoded_sha256"])
+            store(checks / "isolated.json", ram_receipt)
+        if buddy:
+            info["buddy"] = buddy
+            store(checks / "buddy.json", buddy_receipt)
+        if migration_resume:
+            info["migration_resume"] = True
+            shutil.copyfile(original / "migration-resume.json", checks / "migration-resume.json")
+        if touch_gpio:
+            info["touch_gpio"] = True
+            shutil.copyfile(original / "touch-gpio.json", checks / "touch-gpio.json")
+        if gpu_prepare:
+            info["gpu_prepare"] = True
+            shutil.copyfile(original/"gpu-prepare.json",checks/"gpu-prepare.json")
+        if surface_sync:
+            info["surface_sync"] = True
+        if iphone_display:
+            info['iphone_display']=True
+            shutil.copyfile(original/'iphone-display.json',checks/'iphone-display.json')
+        if metal_mount:
+            info["metal_mount"] = True
+            shutil.copyfile(original/"metal-mount.json",checks/"metal-mount.json")
+        if ui_identity:
+            import ui_identity26
+
+            info["ui_identity"] = ui_identity26.receipt(ref, lab)
+            store(checks / "ui-identity.json", info["ui_identity"])
+        if network_identity:
+            import network_identity26
+
+            info["network_identity"] = network_identity26.receipt(ref, g)
+            store(checks / "network-identity.json", info["network_identity"])
         if revision in ("R6", "R7", "R8", "R9", "R10"):
+            if no_timeout:
+                shutil.copyfile(original / "no-timeout.json", checks / "no-timeout.json")
             obj = read(checks / "objects.json")
             info["trace"] = {key: obj[key] for key in
                              ("trial_id", "relative_lba", "absolute_lba", "block_count", "block_size", "preflight")}
@@ -477,8 +688,12 @@ def build(base, ws, target, compile_firmware, revision="R3"):
             checks / "adt-changes.json",
             {
                 "per_boot": ["random-seed", "houji,pac-entropy"],
-                "verified_additions": {k: sorted(m) for k, m in props.items()},
-                "r2_properties_preserved_except_random_seed": True,
+                "verified_additions": {k: sorted(set(m)-({"model","compatible"} if k=="/" else set())) for k,m in props.items()},
+                "removed_identity_fields": platform_receipt["removed"] if k80_identity else {},
+                "compatible_replacement": platform_receipt["compatible"] if k80_identity else None,
+                "verified_replacements": {"/model": props['/']['model'].rstrip(b'\0').decode('ascii')} if ui_identity else {},
+                "r2_properties_preserved_except_random_seed": not ui_identity,
+                "hardware_and_storage_properties_preserved": True,
             },
         )
         call(sys.executable, "-B", HERE / "test_trial_inputs26.py", base)

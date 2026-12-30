@@ -212,7 +212,14 @@ def stage(ws, staged, core, ref, zorn, revision="R3"):
     install_rng(ws, pkg)
     watchdog(zorn, pkg)
     diagnostics(staged / "drivers/DarwinBoot/DarwinBootPkg/Driver",
-                "R10" if revision == "R10-host" else revision)
+                "R10" if revision in ("R10-host","R10-scanout") else revision)
     if revision == "R10-host":
         import fileset26
         fileset26.stage(staged / "drivers/DarwinBoot/DarwinBootPkg/Driver")
+
+    if revision == "R10-scanout":
+        import scanout_handoff26 as handoff
+        consumer=staged/'nx-scanout'
+        consumer.mkdir()
+        handoff.stage(staged/'drivers/DarwinBoot/DarwinBootPkg/Driver', consumer,
+                      handoff.BASE/'.local-build/nx26/gpu-live-20261230/live.dtb')

@@ -1,0 +1,62 @@
+{
+  "board": "NX721J",
+  "fdt_sha256": "a5bd9d3c6f6cc052f6aa82c8c916874e3c146e5d1fb6a1d916f5cd3dd9fead63",
+  "trace_sha256": "b86fde1dfc7e04006b88825897acbb1bde7a17dc40db096eda6b0af395d63f31",
+  "recovery_usb_sha256": "555283ebb30bf31077d77bd66f9c089eecc4ad903746ef0990a22a08e7aa3350",
+  "dwc3": [
+    174063616,
+    55612
+  ],
+  "spi": [
+    0,
+    133,
+    4
+  ],
+  "mode": "otg",
+  "sid": 64,
+  "mask": 0,
+  "iova_pool": [
+    2415919104,
+    1610612736
+  ],
+  "smmu": [
+    352321536,
+    1048576
+  ],
+  "smmu_type": "qcom,qsmmu-v500",
+  "handoff": [
+    7168,
+    2
+  ],
+  "tbu": [
+    0,
+    1024
+  ],
+  "iova_width": 36,
+  "usb_actlr": [],
+  "phy": [
+    143536128,
+    340
+  ],
+  "repeater": 64768,
+  "device_overrides": [
+    12,
+    81,
+    3,
+    84,
+    7,
+    87
+  ],
+  "gcc": [
+    1048576,
+    2048512
+  ],
+  "tcsr": [
+    32768000,
+    786432
+  ],
+  "id0": 1275166315,
+  "id1": 1610612807,
+  "id2": 20753,
+  "scr0": 2819078
+}

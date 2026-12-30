@@ -172,7 +172,7 @@ def source_pins():
     }
 
 
-def compile_trace(kernel, dest, report):
+def compile_trace(kernel, dest, report, *, isolated=False, ram_trace=False, k80_identity=False):
     base = kernel.parents[2]
     receipt = {
         "builder": sha(Path(__file__)),
@@ -187,7 +187,19 @@ def compile_trace(kernel, dest, report):
     with tempfile.TemporaryDirectory(dir=report) as tmp:
         d = Path(tmp)
         headers(d)
-        receipt["emitted_headers"] = {n: sha(d / n) for n in HEADERS}
+        names = HEADERS
+        relative, absolute = REL, ABS
+        if ram_trace:
+            import ram_trace26 as rt
+            require(isolated or k80_identity,"COW diagnostic profile mismatch")
+            profile=rt.profile_name(isolated,k80_identity)
+            rt.preflight(base,profile)
+            rt.headers(d,profile)
+            relative, absolute = rt.window(profile)
+            receipt["ram_trace_profile"]=profile
+            names = HEADERS + list(rt.extras(profile))
+            receipt["ram_trace_builder"] = sha(Path(rt.__file__))
+        receipt["emitted_headers"] = {n: sha(d / n) for n in names}
         stage = tree / "EXTERNAL_HEADERS/zorn26/ZornNativeStagedApps26.inc"
         (d / stage.name).write_text(change("stage", stage.read_text()))
         sessions = stage.with_name("ZornSessionDirectories26.inc")
@@ -200,6 +212,9 @@ def compile_trace(kernel, dest, report):
             ((uint64_t)(uint32_t)zorn26_session_dir_index<<32)|(uint32_t)va.va_mode);""",
             after=True,
         )
+        if isolated:
+            import setup_ram26
+            session_log = setup_ram26.isolate_session(session_log)
         (d / sessions.name).write_text(session_log)
         receipt["session"] = sha(d / sessions.name)
         tag = secrets.token_bytes(16)
@@ -210,14 +225,15 @@ def compile_trace(kernel, dest, report):
         )
         receipt.update(
             trial_id=tag.hex(),
-            relative_lba=REL,
-            absolute_lba=ABS,
+            relative_lba=relative,
+            absolute_lba=absolute,
             block_count=512,
             block_size=4096,
             stage_base=sha(stage),
             stage=sha(d / stage.name),
         )
-        for name in UNITS:
+        desktop=ram_trace and not isolated
+        for name in UNITS+(('kern_exit','sys_generic') if desktop else ()):
             recipe = obj_path(kernel, name)
             conf = json.loads(recipe.read_text().strip().rstrip(","))
             args = conf["arguments"]
@@ -240,7 +256,13 @@ def compile_trace(kernel, dest, report):
                 "recompiled XNU baseline mismatch " + name,
             )
             modified = d / source.name
-            modified.write_text(change(name, source.read_text()))
+            contents = source.read_text() if name in ('kern_exit','sys_generic') else change(name, source.read_text())
+            if desktop:
+                import desktop10
+                contents=desktop10.edit(name,contents)
+            if ram_trace and name == "kern_exec":
+                contents = rt.add_services(contents)
+            modified.write_text(contents)
             args[2] = str(modified)
             args[4] = str(target)
             args.extend(["-iquote", str(source.parent), "-iquote", str(tree / "bsd")])
@@ -254,11 +276,11 @@ def compile_trace(kernel, dest, report):
                 "recipe": sha(recipe),
             }
         compile_storage(
-            kernel, d, base, receipt, dest / "board-objs/1233-ZornUfsCore26.cpo"
+            kernel, d, base, receipt, dest / "board-objs/1233-ZornUfsCore26.cpo",cow=ram_trace and not isolated
         )
     (report / "objects.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(
-        "PASS byte-exact 7 XNU objects and K80 UFS baseline, rebuilt for R10 trace",
+        "PASS byte-exact XNU objects and K80 UFS baseline, rebuilt for R10 trace",
         tag.hex(),
     )
 
@@ -288,10 +310,20 @@ def recompile(base, ws, reference):
     return check_kernel(result, original, lab)
 
 
-def check_kernel(result, original, lab):
+def check_kernel(result, original, lab, *, ram_trace=False):
     read = lambda path: json.loads(path.read_bytes())
     base = lab.parents[1]
     obj = read(result / "objects.json")
+    names = HEADERS
+    relative, absolute = REL, ABS
+    require(("ram_trace_builder" in obj) == ram_trace, "Unexpected trace variant")
+    if ram_trace:
+        import ram_trace26 as rt
+        profile=obj["ram_trace_profile"]
+        rt.preflight(base,profile)
+        relative, absolute = rt.window(profile)
+        names = HEADERS + list(rt.extras(profile))
+        rt.check(result)
     require(obj["sources"] == source_pins(), "source history changed")
     require(sha(HERE / "capture7.py") == obj["r7_builder"], "R7 builder drift")
     require(sha(HERE / "capture26.py") == obj["parent"], "R6 source drift")
@@ -309,14 +341,16 @@ def check_kernel(result, original, lab):
             obj["block_count"],
             obj["block_size"],
         )
-        == (REL, ABS, 512, 4096),
+        == (relative, absolute, 512, 4096),
         "wrong R10 range",
     )
     with tempfile.TemporaryDirectory(dir=lab) as tmp:
         d = Path(tmp)
         headers(d)
+        if ram_trace:
+            rt.headers(d,profile)
         require(
-            obj["emitted_headers"] == {n: sha(d / n) for n in HEADERS},
+            obj["emitted_headers"] == {n: sha(d / n) for n in names},
             "R10 stage drift",
         )
     build = read(result / "linked/build-manifest.json")
@@ -331,7 +365,11 @@ def check_kernel(result, original, lab):
         "root_uuid",
         "trust_cdhashes",
     ]:
-        require(build[name] == prior[name], "Link contract " + name)
+        expect=prior[name]
+        if obj.get('ram_trace_profile') in ('RAM10', 'RAM11', 'RAM12', 'RAM13', 'RAM14', 'RAM15', 'RAM16', 'RAM17', 'RAM18', 'RAM19', 'RAM20', 'RAM21', 'RAM22', 'RAM23', 'RAM24', 'RAM25', 'RAM26', 'RAM27', 'RAM28', 'RAM29', 'RAM30', 'RAM31', 'RAM32') and name=='trust_cdhashes':
+            import desktop10
+            expect=desktop10.check(result,expect)
+        require(build[name] == expect, "Link contract " + name)
     require(
         sha(original / "linked/kernel.macho")
         == prior["kernel_sha256"]
@@ -345,7 +383,7 @@ def check_kernel(result, original, lab):
     ]:
         require(sha(result / path) == sha(original / path), "Changed userland or cache")
     kernel = lab / "kernel"
-    for name in UNITS:
+    for name in UNITS+(('kern_exit','sys_generic') if obj.get('ram_trace_profile') in ('RAM10', 'RAM11', 'RAM12', 'RAM13', 'RAM14', 'RAM15', 'RAM16', 'RAM17', 'RAM18', 'RAM19', 'RAM20', 'RAM21', 'RAM22', 'RAM23', 'RAM24', 'RAM25', 'RAM26', 'RAM27', 'RAM28', 'RAM29', 'RAM30', 'RAM31', 'RAM32') else ()):
         recipe = obj_path(kernel, name)
         require(
             sha(recipe) == obj[name]["recipe"]

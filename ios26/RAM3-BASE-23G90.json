@@ -1,0 +1,40 @@
+{
+  "metadata_sha256": "85c215edbdd24cddedc9d148e63a7d75d9900593928e92c450244a490421575b",
+  "first_page_sha256": "1ec47eb95d82ee0ef00694735a4924d623eb0a1ea9bb2afc0c30ea57af4b83f7",
+  "written_pages": 1046678,
+  "previous_trial": "84e8a0c6c097c1f93681fc5d69db2cc8",
+  "unchanged_vs_previous": {
+    "gpt-primary.bin": true,
+    "gpt-backup.bin": true,
+    "misc-first-block.bin": true,
+    "data-metadata.bin": true,
+    "extent-index.json": true,
+    "Data-seed.hfsx": true,
+    "Data-overlay.zlib": true,
+    "trace-R6.bin": true,
+    "trace-R7.bin": true,
+    "trace-R8.bin": true,
+    "trace-R9.bin": true,
+    "trace-R9B.bin": true,
+    "trace-R10.bin": true
+  },
+  "application_count": 48,
+  "mask": "0x3ffffffeffff7",
+  "template_bytes": 18,
+  "staging_marker_exists": true,
+  "prefs": {
+    "mobile/Library/Preferences/com.apple.DataMigration.plist": {
+      "sha256": "7f2fc89b2bf0a721a109bf88ddb2b28ddd1fb83cac7887691453188f052cd5aa",
+      "bytes": 138
+    },
+    "mobile/Library/Preferences/com.apple.migration.plist": {
+      "sha256": "4543b511e1bb1914a050edf279b5cdcfc4537eeba47fdd8d22cd75983bef6904",
+      "bytes": 295
+    },
+    "installd/Library/MobileInstallation/MigrationInfo.plist": {
+      "sha256": "f83bbf0d6b242a98523d86222640b198eb9d0c2b267b325b8f0ffee3e3b7f129",
+      "bytes": 397
+    }
+  },
+  "physical_device_access": false
+}

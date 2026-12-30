@@ -35,6 +35,32 @@ ARGS = (
 STATIC = "8fd4ebf72a1c7517f6f324feb45a665a49ec79be6c733ce1e01f6d27e2983a91"
 
 
+SURFACE_SYNC_ARG = "exec_env=backboardd:CA_DISABLE_ASYNCHRONOUS=1"
+
+
+def boot_args(no_timeout=False, gpu_prepare=False, surface_sync=False, isolated=False, ram_trace=False):
+    args = ARGS.replace("zorn26_trial_seconds=300", "zorn26_trial_seconds=0") if no_timeout else ARGS
+    if ram_trace:
+        from ram_trace26 import FLAG
+        import p0_26
+        require(no_timeout and gpu_prepare and surface_sync==(isolated or not p0_26.snapshot()),"Invalid trace boot arguments")
+        args += " "+FLAG
+        if not isolated:
+            from resume_cow26 import ARG
+            args=args.replace("zorn26_data_write=1",ARG)
+    if isolated:
+        from setup_ram26 import SELECTOR
+        args = args.replace("zorn26_data_write=1", SELECTOR)
+    args += " nx721j-gpu-prepare=1 zorn26_owned_clocks=1" if gpu_prepare else ""
+    args += " " + SURFACE_SYNC_ARG if surface_sync else ""
+    if ram_trace and not isolated:
+        import p0_26
+        if p0_26.arguments():
+            args += " " + " ".join(p0_26.arguments())
+            p0_26.strip_verified(args)
+    return args
+
+
 def get_hashes(lab, out, tmp):
     values = link26.retain_receipts(lab / "kernel", tmp)
     pid = out / "pid1/init"
@@ -110,7 +136,7 @@ def verify_link(lab, out, g, cd):
     return info
 
 
-def check_boot(ref, lab, uefi, out, folder, g, cd, tmp, *, firmware=None, trial=None):
+def check_boot(ref, lab, uefi, out, folder, g, cd, tmp, *, firmware=None, trial=None, no_timeout=False, gpu_prepare=False, surface_sync=False, isolated=False, ram_trace=False):
     k = runpy.run_path(str(ref / "scripts/package-zorn-ios26-boot.py"))
     nx = runpy.run_path(str(uefi / "scripts/nx721j_embedded.py"))
     boot = folder / "boot.img"
@@ -143,7 +169,7 @@ def check_boot(ref, lab, uefi, out, folder, g, cd, tmp, *, firmware=None, trial=
     menu = tomllib.loads(nx["read_payload_file"](fat, "unixnu.toml").decode())
     (entry,) = menu["entry"]
     require(
-        entry["args"] == ARGS
+        entry["args"] == boot_args(no_timeout,gpu_prepare,surface_sync,isolated,ram_trace)
         and entry["path"] == "Payloads/kernel.macho"
         and "initrd" not in entry
         and not menu.get("driver")
@@ -167,9 +193,19 @@ def check_boot(ref, lab, uefi, out, folder, g, cd, tmp, *, firmware=None, trial=
     else:
         from trial26 import validate_menu, validate_tree
 
-        validate_menu(menu, primary, backup, trial.get("revision", "R3"))
-        validate_tree(ref, adt.read_bytes(), reference.read_bytes(), trial["adt_digest"], trial["props"])
-    tree26.verify(ref, adt.read_bytes(), (lab / "kernel/nx-headers/ZornRootWindow26.h").read_text())
+        validate_menu(menu, primary, backup, trial.get("revision", "R3"), no_timeout,gpu_prepare,surface_sync,isolated,ram_trace)
+        if gpu_prepare:
+            from gpu_prepare26 import validate_tree as check_tree
+        else:
+            check_tree=validate_tree
+        check_tree(ref, adt.read_bytes(), reference.read_bytes(), trial["adt_digest"], trial["props"])
+    header=(lab / "kernel/nx-headers/ZornRootWindow26.h").read_text()
+    if gpu_prepare:
+        require(trial is not None,"GPU preparation requires explicit trial")
+        from gpu_prepare26 import verify_tree
+        verify_tree(ref,adt.read_bytes(),header,trial["props"])
+    else:
+        tree26.verify(ref,adt.read_bytes(),header)
     receipt = check_cache(k, out, tc, cd)
     drv = (lab / "core" if trial is None else trial["core"]) / "drivers/DarwinBoot/DarwinBootPkg/Driver"
     call(
@@ -199,7 +235,7 @@ def check_boot(ref, lab, uefi, out, folder, g, cd, tmp, *, firmware=None, trial=
         components=cd,
         trust=receipt,
         fat_members={n: sha(p) for n, p in files.items()},
-        args=ARGS,
+        args=boot_args(no_timeout,gpu_prepare,surface_sync,isolated,ram_trace),
         boot_sha256=sha(boot),
         boot_bytes=len(image),
         root_sha256=g["root_image_sha256"],

@@ -39,11 +39,11 @@ def load_meta(directory):
     return items
 
 
-def catalog(f):
+def catalog(f, *, volume_blocks=8388608):
     f.seek(1024)
     vol = f.read(512)
     require(
-        vol[:4] == b"HX\x00\x05" and struct.unpack_from(">II", vol, 40) == (4096, 8388608), "HFSX size"
+        vol[:4] == b"HX\x00\x05" and struct.unpack_from(">II", vol, 40) == (4096, volume_blocks), "HFSX size"
     )
     require(struct.unpack_from(">I", vol, 4)[0] & 0x100, "Volume is not cleanly unmounted")
     length, _, blocks, start, total = struct.unpack_from(">QIIII", vol, 272)
@@ -52,7 +52,7 @@ def catalog(f):
         and length == blocks * 4096
         and 0 < length < 1024**3
         and 0 < start
-        and start + blocks < 8388608,
+        and start + blocks < volume_blocks,
         "Unsupported or fragmented catalog",
     )
     offset = start * 4096

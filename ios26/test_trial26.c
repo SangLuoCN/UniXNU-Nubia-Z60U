@@ -26,6 +26,10 @@ int main(int argc,char **argv) {
     UINT8 *adt=read_input(argv[1],&bytes),*kernel=read_input(argv[3],&n);
     assert(DarwinBootVerbose("rootdev=md0 -v"));
     assert(AdtNode(adt,bytes,&offset,0,3,&ram,&trust,&w,&packed,&base,&span,&secondary,&trial,&scanout));
+#ifdef NX_SCANOUT_BACK_STRIDE
+    assert(scanout!=SIZE_MAX && scanout<=bytes-ZORN_SCANOUT_WORDS*4);
+    assert(IsZeroBuffer(adt+scanout,ZORN_SCANOUT_WORDS*4));
+#endif
     assert(offset==bytes && w==(8ULL<<30) && trial!=SIZE_MAX && trial<=bytes-DARWIN_PAC_ENTROPY_BYTES);
     KERNEL k={0};DpaReport report;
     assert(ParseKernel(kernel,n,&k)==EFI_SUCCESS);

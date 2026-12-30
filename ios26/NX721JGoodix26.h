@@ -13,6 +13,10 @@ struct Panel {
     uint16_t maxX, maxY;
     bool swapXY, invertX, invertY;
 };
+struct FrameInfo {
+    uint16_t types = 0;
+    uint8_t reported = 0, skippedStylus = 0;
+};
 inline uint16_t le16(const uint8_t *p) { return uint16_t(p[0]) | (uint16_t(p[1]) << 8); }
 inline bool checksum(const uint8_t *p, size_t n) {
     if (!p || n < 3) return false;
@@ -43,7 +47,8 @@ inline uint16_t scale(uint16_t v, uint16_t limit, bool flip) {
     uint32_t sample = flip ? limit - v : v;
     return uint16_t((sample * 32767u + limit / 2) / limit);
 }
-inline Result decode(const uint8_t *p, size_t n, const Panel &panel, ZornContacts::Frame &frame) {
+inline Result decode(const uint8_t *p, size_t n, const Panel &panel, ZornContacts::Frame &frame,
+                     FrameInfo *info = nullptr) {
     if (!p || n < 8 || !panel.maxX || !panel.maxY) return Result::Invalid;
     if (p[0] == 0) return Result::Idle;
     if (!checksum(p, 8)) return Result::Invalid;
@@ -52,20 +57,29 @@ inline Result decode(const uint8_t *p, size_t n, const Panel &panel, ZornContact
     if (count > 10 || (count && (n < 10 + count * 8 || !checksum(p + 8, 2 + count * 8))))
         return Result::Invalid;
     ZornContacts::Frame next{};
+    FrameInfo observation{};
+    observation.reported = uint8_t(count);
     unsigned seen = 0;
     for (unsigned i = 0; i < count; i++) {
         const uint8_t *q = p + 8 + i * 8;
         unsigned id = q[0] >> 4;
-        if ((q[0] & 15) != 0) return Result::Unsupported;
-        uint16_t x = le16(q + 2), y = le16(q + 4);
-        if (id >= 10 || seen & (1u << id) || x > panel.maxX || y > panel.maxY) return Result::Invalid;
+        const unsigned type = q[0] & 15;
+        if (id >= 10 || seen & (1u << id)) return Result::Invalid;
         seen |= 1u << id;
+        observation.types |= uint16_t(1u << type);
+        // NX769J GoodixTouch and Linux Berlin process the same wire format:
+        // 1/3 are stylus reports, not a reason to discard other fingers or
+        // leave a previously pressed finger held. Preserve an empty up frame.
+        if (type == 1 || type == 3) { ++observation.skippedStylus; continue; }
+        uint16_t x = le16(q + 2), y = le16(q + 4);
+        if (x > panel.maxX || y > panel.maxY) return Result::Invalid;
         x = scale(x, panel.maxX, panel.invertX);
         y = scale(y, panel.maxY, panel.invertY);
-        next.points[i] = {panel.swapXY ? y : x, panel.swapXY ? x : y, le16(q + 6), uint8_t(id)};
+        next.points[next.count++] = {panel.swapXY ? y : x, panel.swapXY ? x : y,
+                                     le16(q + 6), uint8_t(id)};
     }
-    next.count = count;
     frame = next;
+    if (info) *info = observation;
     return Result::Frame;
 }
 
@@ -74,6 +88,7 @@ inline Result decode(const uint8_t *p, size_t n, const Panel &panel, ZornContact
 struct Reader {
     uint8_t tx[1032], rx[1032], event[90];
     uint32_t address = 0;
+    FrameInfo lastInfo{};
     void prefix(uint8_t opcode, uint32_t reg) {
         tx[0] = opcode;
         for (unsigned i = 0; i < 4; i++)
@@ -96,6 +111,7 @@ struct Reader {
         return n < 1024 && read(bus, 0x10070, n) && eventAddress(rx + 8, n, address);
     }
     template <class Bus> Result poll(Bus &bus, const Panel &panel, ZornContacts::Frame &frame) {
+        lastInfo = {};
         if (!address || !read(bus, address, 26)) return Result::Transport;
         if (!rx[8]) return Result::Idle;
         if (!checksum(rx + 8, 8)) return Result::Invalid;
@@ -112,13 +128,15 @@ struct Reader {
                 event[n++] = rx[8 + i];
         }
         ZornContacts::Frame pending{};
-        Result result = decode(event, n, panel, pending);
+        FrameInfo observation{};
+        Result result = decode(event, n, panel, pending, &observation);
         if (result != Result::Frame) return result;
         // Only acknowledge a validated touch notification, never a reset request.
         prefix(0xf0, address);
         tx[5] = 0;
         if (!bus.transfer(tx, nullptr, 6)) return Result::Transport;
         frame = pending;
+        lastInfo = observation;
         return result;
     }
 };

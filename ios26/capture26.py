@@ -131,7 +131,7 @@ def change(name, text):
     return text
 
 
-def compile_storage(kernel,d,base,receipt,target):
+def compile_storage(kernel,d,base,receipt,target,*,cow=False):
     """Use original K80 compiler command on a private manifest of one board object."""
     ref=base/'references/UniXNU-zorn'
     script=runpy.run_path(str(ref/'scripts/build-zorn-ios26-kernel.py'))
@@ -160,7 +160,13 @@ def compile_storage(kernel,d,base,receipt,target):
     path=Path(unit['source'])
     require(sha(run(path))==sha(original),'recompiled UFS baseline mismatch')
     modified=d/path.name
-    modified.write_text(ufs(path.read_text()))
+    text=ufs(path.read_text())
+    if cow:
+        require((d/'ZornPersistentRamBlockStore26.inc').is_file(),'No read-only Data backend')
+        text=swap(text,'#include "ZornPersistentRamBlockStore26.inc"','#include "ZornPersistentRamBlockStore26.inc"')
+        text=swap(text,'namespace ZornUfsCore26 {\n#include "RootTransportLayout.h"',
+                  'extern "C" void nx6_emit(unsigned,int,uint64_t,uint64_t);\n#include "NX721JCowSamples26.inc"\nnamespace ZornUfsCore26 {\n#include "RootTransportLayout.h"')
+    modified.write_text(text)
     shutil.copyfile(run(modified),target)
     require(sha(target)!=sha(original),'UFS trace missing')
     receipt['ufs']=dict(source=sha(path),baseline=sha(original),diagnostic=sha(target),edited_source=sha(modified))

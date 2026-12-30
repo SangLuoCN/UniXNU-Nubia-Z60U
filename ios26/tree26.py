@@ -101,14 +101,19 @@ def board_tree(ref, bound=None, *, single_use=False):
     return blob
 
 
-def verify(ref, blob, header=None):
+def verify(ref, blob, header=None, *, k80_identity=False):
     k = runpy.run_path(str(ref / "scripts/build-zorn-ios26-adt.py"))
     check_gic.check(blob, ref)
     check_interrupts.check(blob, ref)
     t = check_interrupts.nodes(blob, ref)
     chosen = t["/chosen"]
     require(chosen.get("psci-method") == t["/psci"]["method"] == b"smc\0", "Inconsistent PSCI handoff")
-    require(t[""]["compatible"] == COMPATIBLE, "Wrong target")
+    if k80_identity:
+        import k80_identity26
+        require(header is not None, "Exact kernel board contract required")
+        k80_identity26.verify_nodes(ref,t)
+    else:
+        require(t[""]["compatible"] == COMPATIBLE, "Wrong target")
     require(t["/chosen/memory-map"].get("TrustCache") == bytes(16), "TrustCache reservation")
     require(
         not any(key.startswith(("RAMDisk", "PackedRAMDisk")) for key in t["/chosen/memory-map"]),

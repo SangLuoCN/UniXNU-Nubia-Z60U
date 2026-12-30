@@ -117,7 +117,11 @@ def validate_arguments(arguments: list[str]) -> str:
     ufs_target: list[str] = []
     ufs_probe: list[str] = []
     for argument in arguments:
-        if not ARGUMENT_RE.fullmatch(argument):
+        # A reviewed single-process compositor policy uses ':' and a second
+        # '='. Keep the general grammar unchanged; do not allow arbitrary
+        # exec_env rules or broaden this into a library-insertion channel.
+        surface_sync = argument == "exec_env=backboardd:CA_DISABLE_ASYNCHRONOUS=1"
+        if not ARGUMENT_RE.fullmatch(argument) and not surface_sync:
             fail(f"unsupported kernel argument: {argument}")
         if FORBIDDEN_IDENTITY.search(argument):
             fail(f"kernel argument contains a non-NX721J identity: {argument}")

@@ -1,0 +1,17 @@
+--- a/src/rust/backend-xnu-adreno/src/lib.rs
++++ b/src/rust/backend-xnu-adreno/src/lib.rs
+@@ -3936,13 +3936,13 @@
+                     bytes: ib1_byte_len as u64,
+                 };
+                 uploaded.push((handle, Some(cpu_token), Some(ptr), iova, bo_sz));
+             }
+         }
+ 
+-        if self.v1_submit_batch && (self.params.flags & (1 << 30)) != 0 && !scoped_imports.is_empty() && imports_all_valid {
++        if self.v1_submit_batch && (self.params.flags & (1 << 30)) != 0 && imports_all_valid {
+             let n = sub.buffer_count as usize;
+             if n <= sub.buffers.len() && resolved_imports.len() <= sub.buffers.len() - n {
+                 sub.reserved = NATIVE_ADRENO_SUBMIT_SCOPED_IMPORTS | resolved_imports.len() as u32;
+                 for (dst, &(handle, _, write, _)) in sub.buffers[n..].iter_mut().zip(&resolved_imports) {
+                     *dst = NativeAdrenoAbiSubmitBuffer {
+                         handle, iova: 0, bytes: if write { 3 } else { 1 },

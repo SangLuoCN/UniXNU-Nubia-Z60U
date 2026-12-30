@@ -1,0 +1,69 @@
+{
+  "board": "NX721J",
+  "fdt_sha256": "85239d4bdc5d0daf0b84dc738c6796e8423a0d64a2719a9c3eeda5e1707e27ec",
+  "trace_sha256": "e98a9aaa711cea8ee7bd68702f59f7441a3f1e661be7a9ed62483054f9170986",
+  "recovery_usb_sha256": "7cfbfdeaf64d5126e7ca19e19800002e84c7b4e8192214365b869ff6a5040582",
+  "dwc3": [
+    174063616,
+    55612
+  ],
+  "spi": [
+    0,
+    133,
+    4
+  ],
+  "mode": "otg",
+  "sid": 64,
+  "mask": 0,
+  "iova_pool": [
+    2415919104,
+    1610612736
+  ],
+  "smmu": [
+    352321536,
+    1048576
+  ],
+  "smmu_type": "qcom,qsmmu-v500",
+  "handoff": [
+    7168,
+    2
+  ],
+  "tbu": [
+    0,
+    1024
+  ],
+  "iova_width": 36,
+  "usb_actlr": [],
+  "phy": [
+    143536128,
+    340
+  ],
+  "repeater": 64768,
+  "device_overrides": [
+    12,
+    81,
+    3,
+    84,
+    7,
+    87
+  ],
+  "gcc": [
+    1048576,
+    2048512
+  ],
+  "tcsr": [
+    32768000,
+    786432
+  ],
+  "id0": 1275166315,
+  "id1": 1610612807,
+  "id2": 20753,
+  "scr0": 2819078,
+  "sampled_idle_actlr": 3,
+  "ram7_exclusions": {
+    "occupied": 3,
+    "fsr": 4,
+    "actlr": 64
+  },
+  "trial_id": "8e2d4da7e92f55aa6f8ac0c244353f1b"
+}
